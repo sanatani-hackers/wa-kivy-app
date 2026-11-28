@@ -1,5 +1,8 @@
 package kt.sanatani.wapower.ui.screens
 
+import android.content.Intent
+import android.net.Uri
+import android.provider.Settings
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
@@ -16,11 +19,12 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.Build
-import androidx.compose.material.icons.rounded.Call
+import androidx.compose.material.icons.rounded.BatteryChargingFull
 import androidx.compose.material.icons.rounded.LinkOff
+import androidx.compose.material.icons.rounded.Notifications
 import androidx.compose.material.icons.rounded.SettingsEthernet
 import androidx.compose.material.icons.rounded.Sync
+import androidx.compose.material.icons.rounded.SystemUpdate
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.HorizontalDivider
@@ -31,112 +35,21 @@ import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
+import kotlinx.coroutines.launch
+import kt.sanatani.wapower.BuildConfig
 import kt.sanatani.wapower.core.GhostConfig
 import kt.sanatani.wapower.core.WaUiState
 import kt.sanatani.wapower.ui.theme.WaColors
 import kt.sanatani.wapower.ui.theme.WaShapes
-
-@Composable
-fun CallsPlaceholderScreen(
-    activeCallsJson: String,
-    onRefreshCalls: () -> Unit,
-) {
-    Column(
-        modifier = Modifier
-            .fillMaxSize()
-            .background(WaColors.Background)
-            .padding(16.dp),
-        verticalArrangement = Arrangement.spacedBy(16.dp),
-    ) {
-        Text(
-            text = "Calls",
-            style = MaterialTheme.typography.headlineMedium,
-            color = WaColors.TextPrimary,
-        )
-        Card(
-            colors = CardDefaults.cardColors(containerColor = WaColors.CardBackground),
-            border = BorderStroke(WaShapes.BorderWidth, WaColors.CardBorder),
-            shape = RoundedCornerShape(WaShapes.CardRadius),
-        ) {
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(16.dp),
-                verticalArrangement = Arrangement.spacedBy(10.dp),
-            ) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(10.dp),
-                ) {
-                    Icon(Icons.Rounded.Call, contentDescription = null, tint = WaColors.Primary, modifier = Modifier.size(18.dp))
-                    Text("VoIP & YouTube stream deck", style = MaterialTheme.typography.titleMedium, color = WaColors.TextPrimary)
-                }
-                Text(
-                    text = "Active engine state: ${activeCallsJson.ifBlank { "Idle" }}",
-                    style = MaterialTheme.typography.labelMedium,
-                    color = WaColors.TextSecondary,
-                )
-                Text(
-                    text = "Place 1-tap voice or video calls from Contacts; full live YouTube AV/PCM DJ deck arrives in Sprint 4",
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = WaColors.TextSecondary,
-                )
-                OutlinedButton(
-                    onClick = onRefreshCalls,
-                    border = BorderStroke(WaShapes.BorderWidth, WaColors.CardBorder),
-                    shape = RoundedCornerShape(WaShapes.ButtonRadius),
-                ) {
-                    Text("Refresh active calls", color = WaColors.TextPrimary)
-                }
-            }
-        }
-    }
-}
-
-@Composable
-fun ToolsPlaceholderScreen() {
-    Column(
-        modifier = Modifier
-            .fillMaxSize()
-            .background(WaColors.Background)
-            .padding(16.dp),
-        verticalArrangement = Arrangement.spacedBy(16.dp),
-    ) {
-        Text(
-            text = "Tools",
-            style = MaterialTheme.typography.headlineMedium,
-            color = WaColors.TextPrimary,
-        )
-        Card(
-            colors = CardDefaults.cardColors(containerColor = WaColors.CardBackground),
-            border = BorderStroke(WaShapes.BorderWidth, WaColors.CardBorder),
-            shape = RoundedCornerShape(WaShapes.CardRadius),
-        ) {
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(16.dp),
-                verticalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(10.dp),
-                ) {
-                    Icon(Icons.Rounded.Build, contentDescription = null, tint = WaColors.Primary, modifier = Modifier.size(18.dp))
-                    Text("Native power modules", style = MaterialTheme.typography.titleMedium, color = WaColors.TextPrimary)
-                }
-                Text(
-                    text = "Anti-Delete and View-Once preservation are active in background storage; universal AI assistant, Call Guard, Auto-Reply, and session backup controls arrive in Sprint 5",
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = WaColors.TextSecondary,
-                )
-            }
-        }
-    }
-}
 
 @Composable
 fun SettingsScreen(
@@ -145,7 +58,13 @@ fun SettingsScreen(
     onResyncContacts: () -> Unit,
     onOpenConnectionView: () -> Unit,
     onLogoutReset: () -> Unit,
+    onCheckUpdates: suspend () -> String = { "Installed: v${BuildConfig.VERSION_NAME}" },
 ) {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    var otaStatus by remember { mutableStateOf("") }
+    var otaBusy by remember { mutableStateOf(false) }
+
     Column(
         modifier = Modifier
             .fillMaxSize()
@@ -180,6 +99,11 @@ fun SettingsScreen(
                     text = "${state.selfJid ?: "Not paired"}  •  ${state.syncState.name}",
                     style = MaterialTheme.typography.labelMedium,
                     color = WaColors.TextSecondary,
+                )
+                Text(
+                    text = "${state.chatCount} chats  •  ${state.messageCount} msgs  •  ${state.contactCount} contacts",
+                    style = MaterialTheme.typography.labelMedium,
+                    color = WaColors.TextMuted,
                 )
                 Row(
                     modifier = Modifier.fillMaxWidth(),
@@ -243,6 +167,123 @@ fun SettingsScreen(
                 }
                 SettingsSwitch("Ghost view-once", "Save view-once media locally", state.ghostConfig.ghostViewOnceInline) { v ->
                     onUpdateGhost { it.copy(ghostViewOnceInline = v) }
+                }
+            }
+        }
+
+        Card(
+            colors = CardDefaults.cardColors(containerColor = WaColors.CardBackground),
+            border = BorderStroke(WaShapes.BorderWidth, WaColors.CardBorder),
+            shape = RoundedCornerShape(WaShapes.CardRadius),
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(16.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                Text("Permissions & background service", style = MaterialTheme.typography.titleMedium, color = WaColors.TextPrimary)
+                HorizontalDivider(color = WaColors.Divider)
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    OutlinedButton(
+                        onClick = {
+                            runCatching {
+                                val intent = Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS).apply {
+                                    putExtra(Settings.EXTRA_APP_PACKAGE, context.packageName)
+                                }
+                                context.startActivity(intent)
+                            }
+                        },
+                        modifier = Modifier.weight(1f),
+                        border = BorderStroke(WaShapes.BorderWidth, WaColors.CardBorder),
+                        shape = RoundedCornerShape(WaShapes.ButtonRadius),
+                    ) {
+                        Icon(Icons.Rounded.Notifications, contentDescription = null, tint = WaColors.Primary, modifier = Modifier.size(16.dp))
+                        Spacer(Modifier.width(6.dp))
+                        Text("Notifications", color = WaColors.TextPrimary)
+                    }
+                    OutlinedButton(
+                        onClick = {
+                            runCatching {
+                                val intent = Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS).apply {
+                                    data = Uri.parse("package:${context.packageName}")
+                                }
+                                context.startActivity(intent)
+                            }
+                        },
+                        modifier = Modifier.weight(1f),
+                        border = BorderStroke(WaShapes.BorderWidth, WaColors.CardBorder),
+                        shape = RoundedCornerShape(WaShapes.ButtonRadius),
+                    ) {
+                        Icon(Icons.Rounded.BatteryChargingFull, contentDescription = null, tint = WaColors.TextSecondary, modifier = Modifier.size(16.dp))
+                        Spacer(Modifier.width(6.dp))
+                        Text("App / Battery", color = WaColors.TextPrimary)
+                    }
+                }
+            }
+        }
+
+        Card(
+            colors = CardDefaults.cardColors(containerColor = WaColors.CardBackground),
+            border = BorderStroke(WaShapes.BorderWidth, WaColors.CardBorder),
+            shape = RoundedCornerShape(WaShapes.CardRadius),
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(16.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                Text("About & updates", style = MaterialTheme.typography.titleMedium, color = WaColors.TextPrimary)
+                HorizontalDivider(color = WaColors.Divider)
+                Text(
+                    text = "WA power v${BuildConfig.VERSION_NAME} • Neonize ${state.nativeVersion.ifBlank { "-" }}",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = WaColors.TextSecondary,
+                )
+                OutlinedButton(
+                    onClick = {
+                        otaBusy = true
+                        scope.launch {
+                            otaStatus = onCheckUpdates()
+                            otaBusy = false
+                        }
+                    },
+                    enabled = !otaBusy,
+                    modifier = Modifier.fillMaxWidth(),
+                    border = BorderStroke(WaShapes.BorderWidth, WaColors.CardBorder),
+                    shape = RoundedCornerShape(WaShapes.ButtonRadius),
+                ) {
+                    Icon(Icons.Rounded.SystemUpdate, contentDescription = null, tint = WaColors.Primary, modifier = Modifier.size(16.dp))
+                    Spacer(Modifier.width(6.dp))
+                    Text(if (otaBusy) "Checking..." else "Check release", color = WaColors.TextPrimary)
+                }
+                if (otaStatus.isNotBlank()) {
+                    Text(otaStatus, style = MaterialTheme.typography.labelMedium, color = WaColors.PrimaryLight)
+                }
+            }
+        }
+
+        if (state.logs.isNotEmpty()) {
+            Card(
+                colors = CardDefaults.cardColors(containerColor = WaColors.CardBackground),
+                border = BorderStroke(WaShapes.BorderWidth, WaColors.CardBorder),
+                shape = RoundedCornerShape(WaShapes.CardRadius),
+            ) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(16.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    Text("Recent diagnostics", style = MaterialTheme.typography.titleMedium, color = WaColors.TextPrimary)
+                    HorizontalDivider(color = WaColors.Divider)
+                    state.logs.takeLast(12).reversed().forEach { line ->
+                        Text(line, style = MaterialTheme.typography.labelMedium, color = WaColors.TextSecondary)
+                    }
                 }
             }
         }

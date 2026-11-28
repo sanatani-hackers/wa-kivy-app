@@ -27,9 +27,9 @@ Execute incrementally in sprints, verifying compilation and device/emulator test
 - [x] Build `CallsScreen` (Active Call controls, rich notification w/ Answer+Music & Decline, YouTube Live Video/Voice Deck, local track picker, call history). (Live on-device VoIP/YT verification pending)
 
 ## Sprint 5: Built-in Power Tools (Zero Plugin Overhead)
-- [ ] Build `AntiDeleteHandler` + `AntiViewOnceHandler` + `CallGuardEngine` + `AiAssistantFeature` (Base URL, API Key, OpenAI / Anthropic / Gemini multi-format adapter + response auto-detector) + `AutoResponderFeature`.
-- [ ] Build `ToolsScreen` (native Compose cards for configuring AI Base URL / API Key / Provider format / Model / Persona, Call Guard VIP/Block/Modes, Auto-Reply keywords, and Session `.sqlite3` Backup/Restore).
-- [ ] Wire `SettingsScreen` (Ghost switches, Notification/Storage permissions, Resync Contacts/History, OTA check).
+- [x] Build `AntiDeleteHandler` + `AntiViewOnceHandler` + `CallGuardEngine` + `AiAssistantFeature` (Base URL, API Key, OpenAI / Anthropic / Gemini multi-format adapter + response auto-detector) + `AutoResponderFeature`.
+- [x] Build `ToolsScreen` (native Compose cards for configuring AI Base URL / API Key / Provider format / Model / Persona, Call Guard VIP/Block/Modes, Auto-Reply keywords, and Session `.sqlite3` Backup/Restore).
+- [x] Wire `SettingsScreen` (Ghost switches, Notification/Storage permissions, Resync Contacts/History, OTA check).
 
 ## Sprint 6: Release Verification on Codespace
 - [ ] Run Go `meowcaller` + `call_bridge_pcm_test.go`, Gradle `./gradlew testDebugUnitTest assembleDebug`, `zipalign`, and `apksigner` (`release.keystore`).

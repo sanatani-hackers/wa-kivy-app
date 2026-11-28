@@ -13,15 +13,24 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import kt.sanatani.wapower.calls.CallController
 import kt.sanatani.wapower.db.ChatListRow
 import kt.sanatani.wapower.db.ContactEntity
 import kt.sanatani.wapower.db.MessageEntity
 import kt.sanatani.wapower.db.WaDatabase
 import kt.sanatani.wapower.db.normalizeJid
+import kt.sanatani.wapower.features.AiAssistantFeature
+import kt.sanatani.wapower.features.AntiDeleteHandler
+import kt.sanatani.wapower.features.AntiViewOnceHandler
+import kt.sanatani.wapower.features.AutoResponderFeature
+import kt.sanatani.wapower.features.CommandRouter
+import kt.sanatani.wapower.features.ParsedCommand
+import kt.sanatani.wapower.features.PowerToolsState
 import kt.sanatani.wapower.jni.NeonizeBridge
 import kt.sanatani.wapower.proto.NeonizeProtos
 import kt.sanatani.wapower.proto.waE2E.WAWebProtobufsE2E.AudioMessage
@@ -48,6 +57,9 @@ data class WhatsAppCheckResult(
 class WaRepository(
     context: Context,
     private val sessionUuid: String,
+    private val powerState: StateFlow<PowerToolsState> = MutableStateFlow(PowerToolsState()),
+    val aiAssistant: AiAssistantFeature = AiAssistantFeature(),
+    private val callControllerProvider: () -> CallController? = { null },
     private val onLog: (String) -> Unit,
 ) : DefaultLifecycleObserver {
 
@@ -56,6 +68,11 @@ class WaRepository(
 
     val db: WaDatabase = WaDatabase.getInstance(appContext)
     val ghostPolicy = GhostPolicy(appContext)
+    val antiDeleteHandler = AntiDeleteHandler(appContext, db, onLog)
+    val antiViewOnceHandler = AntiViewOnceHandler(appContext, sessionUuid, onLog)
+    private val autoResponder = AutoResponderFeature()
+    private val processedCmdIds = ConcurrentHashMap.newKeySet<String>()
+    private val sentBotReplyTexts = ConcurrentHashMap.newKeySet<String>()
 
     @Volatile
     private var appInForeground = true
@@ -793,12 +810,17 @@ class WaRepository(
             val proto = m.protocolMessage
             val targetId = proto.key.id
             if (targetId.isNotBlank()) {
+                val antiCfg = powerState.value.anti
                 when (proto.type) {
-                    ProtocolMessage.Type.REVOKE -> db.messageDao().markMessageDeleted(targetId, chatId)
+                    ProtocolMessage.Type.REVOKE -> {
+                        if (antiCfg.antiDeleteEnabled) {
+                            antiDeleteHandler.onRevoke(targetId, chatId, antiCfg)
+                        }
+                    }
                     ProtocolMessage.Type.MESSAGE_EDIT -> {
                         val edited = MessagePayloadExtractor.extractText(proto.editedMessage)
-                        if (edited.isNotBlank()) {
-                            db.messageDao().markMessageEdited(targetId, edited, chatId)
+                        if (edited.isNotBlank() && antiCfg.antiDeleteEnabled) {
+                            antiDeleteHandler.onEdit(targetId, edited, chatId, antiCfg)
                         }
                     }
                     else -> Unit
@@ -821,8 +843,13 @@ class WaRepository(
 
         var mediaPath = ""
         if (extracted.isViewOnce && extracted.mediaProto != null) {
-            // Ghost View-Once: decrypt directly via DownloadAny without sending view-once opened receipt
-            mediaPath = saveViewOnceInline(msgId, extracted)
+            // Anti-ViewOnce / Ghost View-Once: decrypt directly via DownloadAny without sending played receipt
+            mediaPath = antiViewOnceHandler.saveInlineIfAllowed(
+                msgId = msgId,
+                payload = extracted,
+                antiEnabled = powerState.value.anti.antiViewOnceEnabled,
+                ghostInlineEnabled = ghostConfig.value.ghostViewOnceInline,
+            )
         }
 
         db.messageDao().upsertMessage(
@@ -851,6 +878,10 @@ class WaRepository(
             lastTs = tsVal,
             unreadDelta = if (fromMe) 0 else 1,
         )
+
+        if (extracted.msgType == "text" && extracted.body.isNotBlank()) {
+            dispatchAutomationsAsync(chatId, msgId, extracted.body, fromMe, tsVal)
+        }
     }
 
     private suspend fun handleReceiptEvent(payload: ByteArray) {
@@ -898,24 +929,118 @@ class WaRepository(
         val ev = runCatching { NeonizeProtos.MessageDeleteForMe.parseFrom(payload) }.getOrNull() ?: return
         val chatJid = NeonizeBridge.jidToString(ev.chatJID)
         if (ev.messageID.isNotBlank()) {
-            db.messageDao().markMessageDeleted(ev.messageID, chatJid)
+            val antiCfg = powerState.value.anti
+            if (antiCfg.antiDeleteEnabled) {
+                antiDeleteHandler.onRevoke(ev.messageID, chatJid, antiCfg)
+            }
         }
     }
 
-    private fun saveViewOnceInline(msgId: String, payload: ExtractedMessagePayload): String {
-        val proto = payload.mediaProto ?: return ""
-        val bytes = NeonizeBridge.downloadAny(sessionUuid, proto).getOrNull() ?: return ""
-        if (bytes.isEmpty()) return ""
-        return runCatching {
-            val dir = File(appContext.filesDir, "view_once_inline").apply { mkdirs() }
-            val ext = MessagePayloadExtractor.extForMedia(payload.msgType, payload.mediaMime, payload.fileName)
-            val safeId = msgId.filter { it.isLetterOrDigit() || it == '-' || it == '_' }.take(64).ifBlank {
-                UUID.randomUUID().toString().take(12)
+    private fun dispatchAutomationsAsync(
+        chatId: String,
+        msgId: String,
+        text: String,
+        fromMe: Boolean,
+        tsSec: Long,
+    ) {
+        // Skip historical/stale offline messages older than 120s so reconnect bursts never spam
+        val ageSec = (System.currentTimeMillis() / 1000L) - tsSec
+        if (ageSec > 120L) return
+        if (sentBotReplyTexts.remove(text.trim())) return
+        if (!processedCmdIds.add(msgId)) return
+        if (processedCmdIds.size > 500) processedCmdIds.clear()
+
+        scope.launch {
+            val pState = powerState.value
+            val cmd = CommandRouter.parseCommand(text)
+            if (cmd != null && pState.responder.commandsEnabled) {
+                val allowed = fromMe ||
+                    (cmd is ParsedCommand.AiAsk && pState.ai.allowFromOthers) ||
+                    pState.responder.allowCommandsFromOthers
+                if (allowed) {
+                    val reply = executeCommand(chatId, cmd, pState)
+                    if (!reply.isNullOrBlank()) {
+                        sendBotReply(chatId, reply, msgId)
+                    }
+                    return@launch
+                }
             }
-            val file = File(dir, "vo_$safeId$ext")
-            file.writeBytes(bytes)
-            file.absolutePath
-        }.getOrDefault("")
+
+            if (!fromMe && pState.ai.enabled && pState.ai.autoReplyDms && !chatId.endsWith("@g.us")) {
+                aiAssistant.ask(chatId, text, pState.ai, recordHistory = true)
+                    .onSuccess { aiText -> sendBotReply(chatId, aiText, msgId) }
+                    .onFailure { err -> onLog("AI DM error ($chatId): ${err.message}") }
+                return@launch
+            }
+
+            val arReply = autoResponder.matchReply(chatId, text, fromMe, pState.responder)
+            if (!arReply.isNullOrBlank()) {
+                sendBotReply(chatId, arReply, msgId)
+            }
+        }
+    }
+
+    private suspend fun executeCommand(
+        chatId: String,
+        cmd: ParsedCommand,
+        pState: PowerToolsState,
+    ): String? = when (cmd) {
+        ParsedCommand.Ping -> "Pong! WA power native engine online (${syncState.value.name})"
+        ParsedCommand.Stats -> {
+            val active = callControllerProvider()?.deckState?.value?.activeCalls?.size ?: 0
+            "WA power stats: sync=${syncState.value.name} | activeCalls=$active | antiDel=${antiDeleteHandler.interceptedCount.value} | viewOnce=${antiViewOnceHandler.savedCount.value}"
+        }
+        ParsedCommand.Help ->
+            "WA power commands:\n!ping | !stats | !echo <text>\n!ai <prompt> | !ai reset\n!yt <song/url> | !call <pause|resume|stop|skip|hangup>"
+        is ParsedCommand.Echo -> cmd.text
+        ParsedCommand.AiReset -> {
+            aiAssistant.clearMemory(chatId)
+            "AI memory cleared for this chat."
+        }
+        is ParsedCommand.AiAsk -> {
+            if (!pState.ai.enabled && pState.ai.apiKey.isBlank()) {
+                "Configure AI Base URL & API Key in Tools first."
+            } else {
+                aiAssistant.ask(chatId, cmd.prompt, pState.ai, recordHistory = true)
+                    .getOrElse { err -> "AI error: ${err.message}" }
+            }
+        }
+        is ParsedCommand.YtAction -> {
+            val cc = callControllerProvider() ?: return "No active call for !yt stream."
+            val cid = cc.deckState.value.selectedCallId
+                ?: cc.deckState.value.activeCalls.firstOrNull()?.callId
+            if (cid.isNullOrBlank()) {
+                "No active call for !yt stream."
+            } else {
+                cc.streamYouTubeAudio(cid, cmd.arg)
+                "Starting live YT audio: ${cmd.arg}"
+            }
+        }
+        is ParsedCommand.CallAction -> {
+            val cc = callControllerProvider() ?: return "No active call."
+            val cid = cc.deckState.value.selectedCallId
+                ?: cc.deckState.value.activeCalls.firstOrNull()?.callId
+            if (cid.isNullOrBlank()) {
+                "No active call."
+            } else {
+                when (cmd.action.lowercase()) {
+                    "pause" -> { cc.pauseAudio(cid); "Call audio paused." }
+                    "resume" -> { cc.resumeAudio(cid); "Call audio resumed." }
+                    "stop" -> { cc.stopMedia(cid); "Call media stopped." }
+                    "skip" -> { cc.skipNext(cid); "Skipped to next track." }
+                    "hangup", "end" -> { cc.hangupCall(cid); "Hanging up call." }
+                    else -> "Unknown !call action '${cmd.action}'."
+                }
+            }
+        }
+    }
+
+    private suspend fun sendBotReply(chatId: String, reply: String, quotedId: String) {
+        val clean = reply.trim().take(2000)
+        if (clean.isEmpty()) return
+        if (sentBotReplyTexts.size > 200) sentBotReplyTexts.clear()
+        sentBotReplyTexts.add(clean)
+        sendTextMessage(chatId, clean, quotedId = quotedId)
     }
 
     private fun serializeMediaRaw(mediaProto: E2EMessage?): String {

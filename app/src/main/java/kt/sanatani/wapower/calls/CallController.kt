@@ -26,6 +26,7 @@ import kt.sanatani.wapower.R
 import kt.sanatani.wapower.WaMediaTranscoder
 import kt.sanatani.wapower.db.CallLogEntity
 import kt.sanatani.wapower.db.WaDatabase
+import kt.sanatani.wapower.features.CallGuardConfig
 import kt.sanatani.wapower.jni.CallBridge
 import kt.sanatani.wapower.jni.CallNativeEvent
 import kt.sanatani.wapower.jni.NeonizeBridge
@@ -82,11 +83,14 @@ class CallController(
     context: Context,
     private val sessionUuid: String,
     private val db: WaDatabase,
+    private val getCallGuardConfig: () -> CallGuardConfig = { CallGuardConfig() },
+    private val onSendAutoReply: suspend (String, String) -> Unit = { _, _ -> },
     private val onLog: (String) -> Unit,
 ) {
     private val appContext = context.applicationContext
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val yt = YouTubeInnerTube()
+    private val callGuard = CallGuardEngine()
     private val activeStreams = ConcurrentHashMap<String, Job>()
 
     private val _deckState = MutableStateFlow(CallDeckState())
@@ -535,6 +539,7 @@ class CallController(
                 )
                 showIncomingCallNotification(info)
                 onLog("Incoming ${if (isVideo) "video" else "voice"} call from ${info.peerDisplay}")
+                applyCallGuardPolicy(info)
             }
 
             "ready", "peer_accept" -> {
@@ -602,6 +607,41 @@ class CallController(
                     )
                 }
                 onLog("Call ended ($cid): $reason")
+            }
+        }
+    }
+
+    private fun applyCallGuardPolicy(call: ActiveCallInfo) {
+        val cfg = getCallGuardConfig()
+        val decision = callGuard.evaluate(call.peer, call.isVideo, cfg)
+        when (decision) {
+            CallGuardDecision.RING -> Unit
+            CallGuardDecision.REJECT -> {
+                onLog("CallGuard: auto-declining ${call.peerDisplay}")
+                scope.launch {
+                    delay(350L)
+                    declineCall(call.callId)
+                    if (cfg.replyOnReject.isNotBlank() && call.peer.isNotBlank()) {
+                        onSendAutoReply(call.peer, cfg.replyOnReject.trim())
+                    }
+                }
+            }
+            CallGuardDecision.ANSWER_MUSIC -> {
+                val track = cfg.holdQueryOrUrl.trim().ifBlank { "lofi hip hop beats" }
+                val delayMs = (cfg.autoDelaySec.coerceIn(0f, 10f) * 1000f).toLong()
+                onLog("CallGuard: auto-answering ${call.peerDisplay} with music ($track) in ${delayMs}ms")
+                scope.launch {
+                    if (delayMs > 0L) delay(delayMs)
+                    val stillRinging = _deckState.value.activeCalls.any {
+                        it.callId == call.callId && it.phase !in setOf("active", "ended")
+                    }
+                    if (stillRinging) {
+                        answerCall(call.callId, withAutoMusicQuery = track)
+                        if (cfg.replyOnAnswer.isNotBlank() && call.peer.isNotBlank()) {
+                            onSendAutoReply(call.peer, cfg.replyOnAnswer.trim())
+                        }
+                    }
+                }
             }
         }
     }

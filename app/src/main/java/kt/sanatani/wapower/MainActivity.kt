@@ -59,7 +59,7 @@ import kt.sanatani.wapower.ui.screens.ChatsScreen
 import kt.sanatani.wapower.ui.screens.ConnectScreen
 import kt.sanatani.wapower.ui.screens.ContactsScreen
 import kt.sanatani.wapower.ui.screens.SettingsScreen
-import kt.sanatani.wapower.ui.screens.ToolsPlaceholderScreen
+import kt.sanatani.wapower.ui.screens.ToolsScreen
 import kt.sanatani.wapower.ui.theme.WaColors
 import kt.sanatani.wapower.ui.theme.WaPowerTheme
 import kt.sanatani.wapower.ui.theme.WaShapes
@@ -85,6 +85,9 @@ class MainActivity : ComponentActivity() {
                 val contacts by repo.contacts.collectAsStateWithLifecycle(initialValue = emptyList())
                 val callDeck by callController.deckState.collectAsStateWithLifecycle()
                 val callHistory by callController.callHistory.collectAsStateWithLifecycle(initialValue = emptyList())
+                val powerState by WaClientManager.powerState.collectAsStateWithLifecycle()
+                val antiDeleteCount by repo.antiDeleteHandler.interceptedCount.collectAsStateWithLifecycle()
+                val antiViewOnceCount by repo.antiViewOnceHandler.savedCount.collectAsStateWithLifecycle()
 
                 val scope = rememberCoroutineScope()
                 var currentTab by rememberSaveable { mutableStateOf(MainTab.CHATS) }
@@ -261,7 +264,18 @@ class MainActivity : ComponentActivity() {
                                         onSetLoopTrack = { callController.setLoopTrack(it) },
                                     )
 
-                                    MainTab.TOOLS -> ToolsPlaceholderScreen()
+                                    MainTab.TOOLS -> ToolsScreen(
+                                        powerState = powerState,
+                                        antiDeleteCount = antiDeleteCount,
+                                        antiViewOnceCount = antiViewOnceCount,
+                                        onUpdateAnti = { WaClientManager.updateAnti(it) },
+                                        onUpdateAi = { WaClientManager.updateAi(it) },
+                                        onUpdateCallGuard = { WaClientManager.updateCallGuard(it) },
+                                        onUpdateResponder = { WaClientManager.updateResponder(it) },
+                                        onTestAi = { prompt -> WaClientManager.testAiPrompt(prompt) },
+                                        onExportBackup = { uri -> WaClientManager.exportSessionBackup(uri) },
+                                        onImportBackup = { uri -> WaClientManager.importSessionBackup(uri) },
+                                    )
 
                                     MainTab.SETTINGS -> SettingsScreen(
                                         state = state,
@@ -273,6 +287,7 @@ class MainActivity : ComponentActivity() {
                                             showConnectionPage = false
                                             WaClientManager.logoutAndReset()
                                         },
+                                        onCheckUpdates = { WaClientManager.checkLatestRelease() },
                                     )
                                 }
                             }

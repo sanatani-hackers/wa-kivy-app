@@ -1,6 +1,7 @@
 package kt.sanatani.wapower.core
 
 import android.content.Context
+import android.net.Uri
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -13,15 +14,29 @@ import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import kt.sanatani.wapower.BuildConfig
 import kt.sanatani.wapower.calls.CallController
+import kt.sanatani.wapower.features.AiAssistantFeature
+import kt.sanatani.wapower.features.AiConfig
+import kt.sanatani.wapower.features.AntiFeaturesConfig
+import kt.sanatani.wapower.features.AutoResponderConfig
+import kt.sanatani.wapower.features.CallGuardConfig
+import kt.sanatani.wapower.features.PowerSettingsStore
+import kt.sanatani.wapower.features.PowerToolsState
+import kt.sanatani.wapower.features.SessionBackupManager
 import kt.sanatani.wapower.jni.NativeEvent
 import kt.sanatani.wapower.jni.NeonizeBridge
 import kt.sanatani.wapower.jni.StoredDeviceInfo
 import kt.sanatani.wapower.proto.NeonizeProtos
+import okhttp3.OkHttpClient
+import okhttp3.Request
+import org.json.JSONObject
 import java.io.File
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
+import java.util.concurrent.TimeUnit
 
 enum class ConnectionPhase {
     STOPPED,
@@ -74,6 +89,12 @@ object WaClientManager {
         get() = checkNotNull(_callController) { "WaClientManager.init must be called first" }
 
     @Volatile
+    private var powerStore: PowerSettingsStore? = null
+    private val aiAssistant = AiAssistantFeature()
+    private val _powerState = MutableStateFlow(PowerToolsState())
+    val powerState: StateFlow<PowerToolsState> = _powerState.asStateFlow()
+
+    @Volatile
     private var neonizeJob: Job? = null
 
     @Volatile
@@ -87,10 +108,16 @@ object WaClientManager {
             if (appContext == null) {
                 appContext = context.applicationContext
             }
+            if (powerStore == null) {
+                powerStore = PowerSettingsStore(appContext!!)
+            }
             if (_repository == null) {
                 _repository = WaRepository(
                     context = appContext!!,
                     sessionUuid = SESSION_UUID,
+                    powerState = _powerState,
+                    aiAssistant = aiAssistant,
+                    callControllerProvider = { _callController },
                     onLog = { msg -> appendLog(msg) },
                 )
             }
@@ -99,11 +126,20 @@ object WaClientManager {
                     context = appContext!!,
                     sessionUuid = SESSION_UUID,
                     db = _repository!!.db,
+                    getCallGuardConfig = { _powerState.value.callGuard },
+                    onSendAutoReply = { jid, txt ->
+                        _repository?.sendTextMessage(jid, txt)
+                    },
                     onLog = { msg -> appendLog(msg) },
                 )
             }
         }
         startEventCollector()
+        scope.launch {
+            powerStore?.state?.collect { pState ->
+                _powerState.value = pState
+            }
+        }
         scope.launch {
             val ok = runCatching { NeonizeBridge.ensureInitialized() }.getOrElse { false }
             val ver = if (ok) runCatching { NeonizeBridge.getVersion() }.getOrDefault("") else ""
@@ -291,6 +327,68 @@ object WaClientManager {
     fun resyncContacts() {
         scope.launch {
             _repository?.resyncContacts()
+        }
+    }
+
+    fun updateAnti(transform: (AntiFeaturesConfig) -> AntiFeaturesConfig) {
+        scope.launch { powerStore?.updateAnti(transform) }
+    }
+
+    fun updateAi(transform: (AiConfig) -> AiConfig) {
+        scope.launch { powerStore?.updateAi(transform) }
+    }
+
+    fun updateCallGuard(transform: (CallGuardConfig) -> CallGuardConfig) {
+        scope.launch { powerStore?.updateCallGuard(transform) }
+    }
+
+    fun updateResponder(transform: (AutoResponderConfig) -> AutoResponderConfig) {
+        scope.launch { powerStore?.updateResponder(transform) }
+    }
+
+    suspend fun testAiPrompt(prompt: String): Result<String> = withContext(Dispatchers.IO) {
+        aiAssistant.ask("_tools_probe", prompt, _powerState.value.ai, recordHistory = false)
+    }
+
+    suspend fun exportSessionBackup(destUri: Uri): Result<String> {
+        val ctx = checkNotNull(appContext)
+        val db = repository.db
+        return SessionBackupManager.exportBackup(ctx, db, destUri, dbPath()).map { summary ->
+            val kb = summary.bytesWritten / 1024L
+            appendLog("Backup exported (${summary.filesIncluded} files, ${kb}KB)")
+            "Exported ${summary.filesIncluded} files (${kb}KB)"
+        }
+    }
+
+    suspend fun importSessionBackup(srcUri: Uri): Result<String> {
+        val ctx = checkNotNull(appContext)
+        stopEngine()
+        delay(300L)
+        return SessionBackupManager.importBackup(ctx, srcUri, dbPath()).map { count ->
+            appendLog("Restored $count backup files; restart app or reconnect session")
+            "Restored $count files. Restart engine/app to load restored state."
+        }
+    }
+
+    suspend fun checkLatestRelease(): String = withContext(Dispatchers.IO) {
+        val current = BuildConfig.VERSION_NAME
+        runCatching {
+            val client = OkHttpClient.Builder().connectTimeout(8, TimeUnit.SECONDS).build()
+            val req = Request.Builder()
+                .url("https://api.github.com/repos/Sanatani-hacker/whatsapp-chuuuu/releases/latest")
+                .header("Accept", "application/vnd.github+json")
+                .build()
+            client.newCall(req).execute().use { resp ->
+                if (!resp.isSuccessful) {
+                    "Current v$current (GitHub check HTTP ${resp.code})"
+                } else {
+                    val obj = JSONObject(resp.body?.string().orEmpty())
+                    val tag = obj.optString("tag_name", "").ifBlank { "latest" }
+                    "Installed: v$current • Latest: $tag"
+                }
+            }
+        }.getOrElse { err ->
+            "Installed: v$current (${err.message ?: "offline"})"
         }
     }
 
