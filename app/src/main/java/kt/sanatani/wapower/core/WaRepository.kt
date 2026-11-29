@@ -15,13 +15,19 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kt.sanatani.wapower.calls.CallController
+import kt.sanatani.wapower.db.BlockedContactEntity
 import kt.sanatani.wapower.db.ChatListRow
 import kt.sanatani.wapower.db.ContactEntity
 import kt.sanatani.wapower.db.MessageEntity
+import kt.sanatani.wapower.db.NewsletterEntity
+import kt.sanatani.wapower.db.NewsletterMessageEntity
+import kt.sanatani.wapower.db.ProfileHistoryEntity
+import kt.sanatani.wapower.db.ScheduledMessageEntity
 import kt.sanatani.wapower.db.WaDatabase
 import kt.sanatani.wapower.db.normalizeJid
 import kt.sanatani.wapower.features.AiAssistantFeature
@@ -102,11 +108,21 @@ class WaRepository(
 
     val activeChats: Flow<List<ChatListRow>> = db.chatDao().observeActiveChats()
     val archivedChats: Flow<List<ChatListRow>> = db.chatDao().observeArchivedChats()
+    val communities: Flow<List<ChatListRow>> = db.chatDao().observeCommunities()
     val statusMessages: Flow<List<MessageEntity>> = db.messageDao().observeStatusMessages()
+    val starredMessages: Flow<List<MessageEntity>> = db.messageDao().observeAllStarredMessages()
+    val deletedVaultMessages: Flow<List<MessageEntity>> = db.messageDao().observeDeletedVaultMessages()
+    val editedVaultMessages: Flow<List<MessageEntity>> = db.messageDao().observeEditedVaultMessages()
+    val viewOnceVaultMessages: Flow<List<MessageEntity>> = db.messageDao().observeViewOnceVaultMessages()
+    val newsletters: Flow<List<NewsletterEntity>> = db.newsletterDao().observeSubscribed()
+    val blockedContacts: Flow<List<BlockedContactEntity>> = db.blockedContactDao().observeBlocked()
     val contacts: Flow<List<ContactEntity>> = db.contactDao().observeContacts()
     val chatCount: Flow<Int> = db.chatDao().observeCount()
     val messageCount: Flow<Int> = db.messageDao().observeCount()
     val contactCount: Flow<Int> = db.contactDao().observeCount()
+
+    private val _officialPrivacy = MutableStateFlow<OfficialPrivacySnapshot?>(null)
+    val officialPrivacy: StateFlow<OfficialPrivacySnapshot?> = _officialPrivacy.asStateFlow()
 
     private val avatarLookupAttempted = ConcurrentHashMap.newKeySet<String>()
 
@@ -115,6 +131,18 @@ class WaRepository(
 
     fun observeMessages(chatJid: String): Flow<List<MessageEntity>> =
         db.messageDao().observeMessages(normalizeJid(chatJid))
+
+    fun observeSubGroups(communityJid: String): Flow<List<ChatListRow>> =
+        db.chatDao().observeSubGroups(normalizeJid(communityJid))
+
+    fun observeNewsletterMessages(newsletterJid: String): Flow<List<NewsletterMessageEntity>> =
+        db.newsletterDao().observeMessages(normalizeJid(newsletterJid))
+
+    fun observeProfileHistory(jid: String): Flow<List<ProfileHistoryEntity>> =
+        db.profileHistoryDao().observeForJid(normalizeJid(jid))
+
+    fun observeScheduledMessages(chatJid: String): Flow<List<ScheduledMessageEntity>> =
+        db.scheduledMessageDao().observeForChat(normalizeJid(chatJid))
 
     private val outboundQueue = OutboundQueue(
         scope = scope,
@@ -136,6 +164,12 @@ class WaRepository(
                 if (syncState.value == SyncState.READY || syncState.value == SyncState.WS_CONNECTED) {
                     applyPresence(if (cfg.ghostPresence) false else appInForeground)
                 }
+            }
+        }
+        scope.launch {
+            while (true) {
+                delay(15_000L)
+                runCatching { dispatchDueScheduledMessages() }
             }
         }
     }
@@ -183,12 +217,30 @@ class WaRepository(
             18 -> handleReceiptEvent(payload)
             19 -> handleChatPresenceEvent(payload)
             20 -> handlePresenceEvent(payload)
+            21 -> handleJoinedGroupEvent(payload)
+            22 -> handleGroupInfoEvent(payload)
+            23 -> handlePictureEvent(payload)
+            25 -> handlePrivacySettingsEvent(payload)
             26 -> syncMachine.onOfflineSyncPreview()
             27 -> syncMachine.onOfflineSyncCompleted()
+            30 -> handleBlocklistEvent(payload)
+            31 -> handleBlocklistChangeEvent(payload)
+            32 -> handleNewsletterJoinEvent(payload)
+            33 -> handleNewsletterLeaveEvent(payload)
+            34 -> handleNewsletterMuteChangeEvent(payload)
+            35 -> handleNewsletterLiveUpdateEvent(payload)
+            46 -> handleArchiveEvent(payload)
+            47 -> handlePinEvent(payload)
+            48 -> handleMuteEvent(payload)
+            49 -> handleMarkChatReadEvent(payload)
+            51 -> handleDeleteChatEvent(payload)
             52 -> handleDeleteForMeEvent(payload)
+            53 -> handleStarEvent(payload)
+            54 -> handleClearChatEvent(payload)
             56 -> syncMachine.onAppStateSyncComplete()
             58 -> handleContactSyncEvent(payload)
             59 -> handlePushNameEvent(payload)
+            62 -> handleUserAboutEvent(payload)
         }
     }
 
@@ -575,6 +627,18 @@ class WaRepository(
             }
             NeonizeBridge.getProfilePictureUrl(sessionUuid, jid, preview = true).onSuccess { url ->
                 if (url.isNotBlank()) {
+                    val existingUrl = db.contactDao().getByJid(jid)?.avatarPath.orEmpty()
+                    if (existingUrl != url) {
+                        db.profileHistoryDao().insert(
+                            ProfileHistoryEntity(
+                                jid = jid,
+                                fieldType = "dp",
+                                oldValue = existingUrl,
+                                newValue = url,
+                                changedAt = System.currentTimeMillis() / 1000L,
+                            )
+                        )
+                    }
                     db.contactDao().updateAvatarPath(jid, url)
                     db.chatDao().updateAvatarPath(jid, url)
                 }
@@ -661,11 +725,32 @@ class WaRepository(
                 val gJid = NeonizeBridge.jidToString(grp.jid)
                 if (gJid.isBlank()) continue
                 val gName = grp.groupName.name.trim()
+                val isParent = grp.hasGroupParent() && grp.groupParent.isParent
+                val linkedParent = if (grp.hasGroupLinkedParent()) {
+                    NeonizeBridge.jidToString(grp.groupLinkedParent.linkedParentJID)
+                } else {
+                    ""
+                }
+                val ephSec = if (grp.hasGroupEphemeral() && grp.groupEphemeral.isEphemeral) {
+                    grp.groupEphemeral.disappearingTimer.toLong()
+                } else {
+                    0L
+                }
                 db.contactDao().upsertContact(jidRaw = gJid, fullName = gName)
-                db.chatDao().upsertChat(jidRaw = gJid, name = gName.ifBlank { null }, isGroup = true)
+                db.chatDao().upsertChat(
+                    jidRaw = gJid,
+                    name = gName.ifBlank { null },
+                    isGroup = true,
+                    ephemeralDurationSec = ephSec,
+                    isParentCommunity = isParent,
+                    linkedParentJid = linkedParent,
+                )
                 count++
             }
         }
+
+        syncNewsletters()
+        refreshPrivacyAndBlocklist()
 
         onLog("Resynced $count contacts/groups")
         return count
@@ -764,6 +849,8 @@ class WaRepository(
                         receiptStatus = if (fromMe) "sent" else "delivered",
                         isViewOnce = extracted.isViewOnce,
                         rawJson = rawJson,
+                        senderPlatform = WaDisplayFormatter.inferSenderPlatform(msgId),
+                        isForwarded = extracted.isForwarded,
                     )
                 )
                 msgCount++
@@ -952,6 +1039,8 @@ class WaRepository(
                 receiptStatus = if (fromMe) "sent" else "delivered",
                 isViewOnce = extracted.isViewOnce,
                 rawJson = serializeMediaRaw(extracted.mediaProto),
+                senderPlatform = WaDisplayFormatter.inferSenderPlatform(msgId),
+                isForwarded = extracted.isForwarded,
             )
         )
         db.chatDao().upsertChat(
@@ -983,7 +1072,8 @@ class WaRepository(
             NeonizeProtos.Receipt.ReceiptType.PLAYED_SELF -> "played"
             else -> return
         }
-        db.messageDao().updateReceipt(chatJid, msgIds, status)
+        val receiptTs = MessagePayloadExtractor.normalizeTimestampSec(ev.timestamp)
+        db.messageDao().updateReceipt(chatJid, msgIds, status, receiptTs)
         if (ev.type == NeonizeProtos.Receipt.ReceiptType.READ_SELF) {
             db.messageDao().markIncomingReadLocal(chatJid)
             db.chatDao().clearUnread(chatJid)
@@ -1007,7 +1097,8 @@ class WaRepository(
         val chatJid = NeonizeBridge.jidToString(ev.messageSource.chat)
         if (chatJid.isBlank()) return
         val isTyping = ev.state == NeonizeProtos.ChatPresence.ChatPresenceState.COMPOSING
-        db.contactDao().setTyping(chatJid, isTyping)
+        val media = if (ev.media == NeonizeProtos.ChatPresence.ChatPresenceMedia.AUDIO) "audio" else "text"
+        db.contactDao().setTyping(chatJid, isTyping, media)
     }
 
     private suspend fun handleDeleteForMeEvent(payload: ByteArray) {
@@ -1202,5 +1293,341 @@ class WaRepository(
             val b64 = Base64.encodeToString(mediaProto.toByteArray(), Base64.NO_WRAP)
             JSONObject().put("pb_b64", b64).toString()
         }.getOrDefault("")
+    }
+
+    // ---- Step 2 Protocol Sync, History, Stealth & Newsletter Handlers ----
+
+    suspend fun toggleStarMessage(msgId: String, starred: Boolean) {
+        db.messageDao().setStarred(msgId, starred)
+    }
+
+    suspend fun markChatUnread(chatJidRaw: String) {
+        val jid = normalizeJid(chatJidRaw)
+        if (jid.isNotBlank()) db.chatDao().markUnread(jid)
+    }
+
+    suspend fun deleteChatLocal(chatJidRaw: String) {
+        val jid = normalizeJid(chatJidRaw)
+        if (jid.isBlank()) return
+        db.messageDao().deleteAllForChat(jid)
+        db.chatDao().deleteChatByJid(jid)
+    }
+
+    suspend fun editOutgoingMessage(chatJidRaw: String, messageId: String, newText: String): Result<Unit> =
+        withContext(Dispatchers.IO) {
+            val chatJid = normalizeJid(chatJidRaw)
+            val clean = newText.trim()
+            if (chatJid.isBlank() || messageId.isBlank() || clean.isEmpty()) {
+                return@withContext Result.failure(IllegalArgumentException("Invalid edit parameters"))
+            }
+            if (!NeonizeBridge.isConnected(sessionUuid)) {
+                return@withContext Result.failure(IllegalStateException("WhatsApp not connected"))
+            }
+            val editContent = E2EMessage.newBuilder().setConversation(clean).build()
+            val built = NeonizeBridge.buildEdit(sessionUuid, chatJid, messageId, editContent).getOrElse {
+                return@withContext Result.failure(it)
+            }
+            NeonizeBridge.sendMessage(sessionUuid, chatJid, built).getOrElse {
+                return@withContext Result.failure(it)
+            }
+            db.messageDao().markMessageEdited(messageId, clean, chatJid)
+            Result.success(Unit)
+        }
+
+    suspend fun revokeMessageForEveryone(chatJidRaw: String, senderJidRaw: String, messageId: String): Result<Unit> =
+        withContext(Dispatchers.IO) {
+            val chatJid = normalizeJid(chatJidRaw)
+            val senderJid = normalizeJid(senderJidRaw).ifBlank { chatJid }
+            if (chatJid.isBlank() || messageId.isBlank()) {
+                return@withContext Result.failure(IllegalArgumentException("Invalid revoke parameters"))
+            }
+            if (!NeonizeBridge.isConnected(sessionUuid)) {
+                return@withContext Result.failure(IllegalStateException("WhatsApp not connected"))
+            }
+            val built = NeonizeBridge.buildRevoke(sessionUuid, chatJid, senderJid, messageId).getOrElse {
+                return@withContext Result.failure(it)
+            }
+            NeonizeBridge.sendMessage(sessionUuid, chatJid, built).getOrElse {
+                return@withContext Result.failure(it)
+            }
+            db.messageDao().markMessageDeleted(messageId, chatJid)
+            Result.success(Unit)
+        }
+
+    suspend fun scheduleSilentMessage(chatJidRaw: String, body: String, quotedId: String = "", sendAtSec: Long): String {
+        val chatJid = normalizeJid(chatJidRaw)
+        val id = "sched_${System.currentTimeMillis()}_${UUID.randomUUID().toString().take(6)}"
+        db.scheduledMessageDao().upsert(
+            ScheduledMessageEntity(
+                id = id,
+                chatId = chatJid,
+                body = body.trim(),
+                quotedId = quotedId,
+                sendAtSec = sendAtSec,
+                status = "pending",
+                createdAt = System.currentTimeMillis() / 1000L,
+            )
+        )
+        return id
+    }
+
+    suspend fun cancelScheduledMessage(id: String) {
+        db.scheduledMessageDao().updateStatus(id, "cancelled")
+    }
+
+    private suspend fun dispatchDueScheduledMessages() {
+        if (!syncMachine.awaitReady(500L) || !NeonizeBridge.isConnected(sessionUuid)) return
+        val nowSec = System.currentTimeMillis() / 1000L
+        val due = db.scheduledMessageDao().getDueMessages(nowSec)
+        for (item in due) {
+            val sent = sendTextMessage(item.chatId, item.body, item.quotedId)
+            db.scheduledMessageDao().updateStatus(item.id, if (sent) "sent" else "failed")
+        }
+    }
+
+    suspend fun syncNewsletters(): Int = withContext(Dispatchers.IO) {
+        if (!NeonizeBridge.isConnected(sessionUuid)) return@withContext 0
+        val list = NeonizeBridge.getSubscribedNewsletters(sessionUuid).getOrElse { return@withContext 0 }
+        val entities = list.mapNotNull { ProtocolEventMappers.newsletterEntityFromMetadata(it) }
+        if (entities.isNotEmpty()) {
+            db.newsletterDao().upsertAll(entities)
+        }
+        entities.size
+    }
+
+    suspend fun refreshPrivacyAndBlocklist() = withContext(Dispatchers.IO) {
+        if (!NeonizeBridge.isConnected(sessionUuid)) return@withContext
+        NeonizeBridge.getPrivacySettings(sessionUuid, forceRefresh = true).onSuccess { ps ->
+            _officialPrivacy.value = ProtocolEventMappers.privacySnapshotFromProto(ps)
+        }
+        NeonizeBridge.getBlocklist(sessionUuid).onSuccess { bl ->
+            val jids = bl.jiDsList.map { NeonizeBridge.jidToString(it) }.filter { it.isNotBlank() }
+            db.blockedContactDao().replaceAll(jids)
+        }
+    }
+
+    suspend fun updateOfficialPrivacy(settingType: String, value: String): Result<OfficialPrivacySnapshot> =
+        withContext(Dispatchers.IO) {
+            if (!NeonizeBridge.isConnected(sessionUuid)) {
+                return@withContext Result.failure(IllegalStateException("WhatsApp not connected"))
+            }
+            NeonizeBridge.setPrivacySetting(sessionUuid, settingType, value).map { ps ->
+                ProtocolEventMappers.privacySnapshotFromProto(ps).also { _officialPrivacy.value = it }
+            }
+        }
+
+    suspend fun setUserBlocked(jidRaw: String, block: Boolean): Result<Int> = withContext(Dispatchers.IO) {
+        val jid = normalizeJid(jidRaw)
+        if (!NeonizeBridge.isConnected(sessionUuid) || jid.isBlank()) {
+            return@withContext Result.failure(IllegalStateException("Cannot update blocklist"))
+        }
+        NeonizeBridge.updateBlocklist(sessionUuid, jid, block).map { bl ->
+            val jids = bl.jiDsList.map { NeonizeBridge.jidToString(it) }.filter { it.isNotBlank() }
+            db.blockedContactDao().replaceAll(jids)
+            jids.size
+        }
+    }
+
+    private suspend fun handleJoinedGroupEvent(payload: ByteArray) {
+        val ev = runCatching { NeonizeProtos.JoinedGroup.parseFrom(payload) }.getOrNull() ?: return
+        val grp = ev.groupInfo
+        val gJid = NeonizeBridge.jidToString(grp.jid)
+        if (gJid.isBlank()) return
+        val gName = grp.groupName.name.trim()
+        val isParent = grp.hasGroupParent() && grp.groupParent.isParent
+        val linkedParent = if (grp.hasGroupLinkedParent()) {
+            NeonizeBridge.jidToString(grp.groupLinkedParent.linkedParentJID)
+        } else {
+            ""
+        }
+        db.contactDao().upsertContact(jidRaw = gJid, fullName = gName)
+        db.chatDao().upsertChat(
+            jidRaw = gJid,
+            name = gName.ifBlank { null },
+            isGroup = true,
+            isParentCommunity = isParent,
+            linkedParentJid = linkedParent,
+        )
+    }
+
+    private suspend fun handleGroupInfoEvent(payload: ByteArray) {
+        val ev = runCatching { NeonizeProtos.GroupInfoEvent.parseFrom(payload) }.getOrNull() ?: return
+        val gJid = NeonizeBridge.jidToString(ev.jid)
+        if (gJid.isBlank()) return
+        if (ev.hasName() && ev.name.name.isNotBlank()) {
+            db.chatDao().upsertChat(jidRaw = gJid, name = ev.name.name.trim(), isGroup = true)
+            db.contactDao().upsertContact(jidRaw = gJid, fullName = ev.name.name.trim())
+        }
+        if (ev.hasEphemeral()) {
+            val dur = if (ev.ephemeral.isEphemeral) ev.ephemeral.disappearingTimer.toLong() else 0L
+            db.chatDao().setEphemeralDuration(gJid, dur)
+        }
+        if (ev.hasLink()) {
+            val parent = NeonizeBridge.jidToString(ev.link.group.jid)
+            if (parent.isNotBlank()) {
+                val cur = db.chatDao().getByJid(gJid)
+                db.chatDao().setCommunityLinks(gJid, cur?.isParentCommunity ?: false, parent)
+            }
+        }
+        if (ev.hasUnlink()) {
+            val cur = db.chatDao().getByJid(gJid)
+            db.chatDao().setCommunityLinks(gJid, cur?.isParentCommunity ?: false, "")
+        }
+    }
+
+    private suspend fun handlePictureEvent(payload: ByteArray) {
+        val ev = runCatching { NeonizeProtos.Picture.parseFrom(payload) }.getOrNull() ?: return
+        val jid = NeonizeBridge.jidToString(ev.jid)
+        if (jid.isBlank()) return
+        if (ev.remove) {
+            val oldUrl = db.contactDao().getByJid(jid)?.avatarPath.orEmpty()
+            if (oldUrl.isNotBlank()) {
+                db.profileHistoryDao().insert(
+                    ProfileHistoryEntity(
+                        jid = jid,
+                        fieldType = "dp",
+                        oldValue = oldUrl,
+                        newValue = "",
+                        changedAt = MessagePayloadExtractor.normalizeTimestampSec(ev.timestamp),
+                    )
+                )
+            }
+            db.contactDao().updateAvatarPath(jid, "")
+            db.chatDao().updateAvatarPath(jid, "")
+        } else {
+            avatarLookupAttempted.remove(jid)
+            fetchProfileAvatarIfNeeded(jid)
+        }
+    }
+
+    private suspend fun handlePrivacySettingsEvent(payload: ByteArray) {
+        val ev = runCatching { NeonizeProtos.privacySettingsEvent.parseFrom(payload) }.getOrNull() ?: return
+        _officialPrivacy.value = ProtocolEventMappers.privacySnapshotFromProto(ev.newSettings)
+    }
+
+    private suspend fun handleBlocklistEvent(payload: ByteArray) {
+        val ev = runCatching { NeonizeProtos.BlocklistEvent.parseFrom(payload) }.getOrNull() ?: return
+        val blocked = ev.changesList
+            .filter { it.blockAction == NeonizeProtos.BlocklistChange.Action.BLOCK }
+            .mapNotNull { NeonizeBridge.jidToString(it.jid).takeIf { j -> j.isNotBlank() } }
+        if (blocked.isNotEmpty() || ev.changesCount == 0) {
+            refreshPrivacyAndBlocklist()
+        }
+    }
+
+    private suspend fun handleBlocklistChangeEvent(payload: ByteArray) {
+        val ev = runCatching { NeonizeProtos.BlocklistChange.parseFrom(payload) }.getOrNull() ?: return
+        val jid = NeonizeBridge.jidToString(ev.jid)
+        if (jid.isNotBlank()) refreshPrivacyAndBlocklist()
+    }
+
+    private suspend fun handleNewsletterJoinEvent(payload: ByteArray) {
+        val ev = runCatching { NeonizeProtos.NewsletterJoin.parseFrom(payload) }.getOrNull() ?: return
+        ProtocolEventMappers.newsletterEntityFromMetadata(ev.newsletterMetadata)?.let {
+            db.newsletterDao().upsert(it)
+        }
+    }
+
+    private suspend fun handleNewsletterLeaveEvent(payload: ByteArray) {
+        val ev = runCatching { NeonizeProtos.NewsletterLeave.parseFrom(payload) }.getOrNull() ?: return
+        val jid = NeonizeBridge.jidToString(ev.id)
+        if (jid.isNotBlank()) db.newsletterDao().deleteByJid(jid)
+    }
+
+    private suspend fun handleNewsletterMuteChangeEvent(payload: ByteArray) {
+        val ev = runCatching { NeonizeProtos.NewsletterMuteChange.parseFrom(payload) }.getOrNull() ?: return
+        val jid = NeonizeBridge.jidToString(ev.id)
+        if (jid.isNotBlank()) {
+            db.newsletterDao().setMuted(jid, ev.mute == NeonizeProtos.NewsletterMuteState.ON)
+        }
+    }
+
+    private suspend fun handleNewsletterLiveUpdateEvent(payload: ByteArray) {
+        val ev = runCatching { NeonizeProtos.NewsletterLiveUpdate.parseFrom(payload) }.getOrNull() ?: return
+        val jid = NeonizeBridge.jidToString(ev.jid)
+        if (jid.isBlank()) return
+        val tsSec = MessagePayloadExtractor.normalizeTimestampSec(ev.time)
+        val entities = ev.messagesList.map { ProtocolEventMappers.newsletterMessageFromProto(jid, it, tsSec) }
+        if (entities.isNotEmpty()) {
+            db.newsletterDao().upsertMessages(entities)
+        }
+    }
+
+    private suspend fun handleArchiveEvent(payload: ByteArray) {
+        val ev = runCatching { NeonizeProtos.ChatArchive.parseFrom(payload) }.getOrNull() ?: return
+        val jid = NeonizeBridge.jidToString(ev.jid)
+        if (jid.isNotBlank() && ev.hasAction()) {
+            db.chatDao().setArchived(jid, ev.action.archived)
+        }
+    }
+
+    private suspend fun handlePinEvent(payload: ByteArray) {
+        val ev = runCatching { NeonizeProtos.ChatPin.parseFrom(payload) }.getOrNull() ?: return
+        val jid = NeonizeBridge.jidToString(ev.jid)
+        if (jid.isNotBlank() && ev.hasAction()) {
+            val keepLocalPin = ev.action.pinned || (jid in powerState.value.pinnedChatJids)
+            db.chatDao().setPinned(jid, keepLocalPin)
+        }
+    }
+
+    private suspend fun handleMuteEvent(payload: ByteArray) {
+        val ev = runCatching { NeonizeProtos.ChatMute.parseFrom(payload) }.getOrNull() ?: return
+        val jid = NeonizeBridge.jidToString(ev.jid)
+        if (jid.isNotBlank() && ev.hasAction()) {
+            val until = if (ev.action.muted) MessagePayloadExtractor.normalizeTimestampSec(ev.action.muteEndTimestamp) else 0L
+            db.chatDao().setMutedUntil(jid, until)
+        }
+    }
+
+    private suspend fun handleMarkChatReadEvent(payload: ByteArray) {
+        val ev = runCatching { NeonizeProtos.ChatMarkAsRead.parseFrom(payload) }.getOrNull() ?: return
+        val jid = NeonizeBridge.jidToString(ev.jid)
+        if (jid.isNotBlank() && ev.hasAction()) {
+            if (ev.action.read) db.chatDao().clearUnread(jid) else db.chatDao().markUnread(jid)
+        }
+    }
+
+    private suspend fun handleDeleteChatEvent(payload: ByteArray) {
+        val ev = runCatching { NeonizeProtos.ChatDelete.parseFrom(payload) }.getOrNull() ?: return
+        val jid = NeonizeBridge.jidToString(ev.jid)
+        if (jid.isNotBlank()) deleteChatLocal(jid)
+    }
+
+    private suspend fun handleStarEvent(payload: ByteArray) {
+        val ev = runCatching { NeonizeProtos.MessageStar.parseFrom(payload) }.getOrNull() ?: return
+        if (ev.messageID.isNotBlank() && ev.hasAction()) {
+            db.messageDao().setStarred(ev.messageID, ev.action.starred)
+        }
+    }
+
+    private suspend fun handleClearChatEvent(payload: ByteArray) {
+        val ev = runCatching { NeonizeProtos.ChatClear.parseFrom(payload) }.getOrNull() ?: return
+        val jid = NeonizeBridge.jidToString(ev.jid)
+        if (jid.isNotBlank()) db.messageDao().deleteAllForChat(jid)
+    }
+
+    private suspend fun handleUserAboutEvent(payload: ByteArray) {
+        val ev = runCatching { NeonizeProtos.UserAbout.parseFrom(payload) }.getOrNull() ?: return
+        val jid = NeonizeBridge.jidToString(ev.jid)
+        if (jid.isBlank()) return
+        val newAbout = ev.status.trim()
+        val existing = db.contactDao().getByJid(jid)
+        val oldAbout = existing?.about.orEmpty()
+        if (oldAbout != newAbout) {
+            db.profileHistoryDao().insert(
+                ProfileHistoryEntity(
+                    jid = jid,
+                    fieldType = "bio",
+                    oldValue = oldAbout,
+                    newValue = newAbout,
+                    changedAt = MessagePayloadExtractor.normalizeTimestampSec(ev.timestamp),
+                )
+            )
+            if (existing != null) {
+                db.contactDao().insertOrReplace(existing.copy(about = newAbout, updatedAt = System.currentTimeMillis() / 1000L))
+            } else {
+                db.contactDao().upsertContact(jidRaw = jid, about = newAbout)
+            }
+        }
     }
 }

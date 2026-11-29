@@ -85,4 +85,18 @@ object WaDisplayFormatter {
             .digest("wapower_vault:$clean".toByteArray(Charsets.UTF_8))
         return bytes.joinToString("") { "%02x".format(it) }
     }
+
+    fun inferSenderPlatform(msgId: String): String {
+        val id = msgId.trim()
+        if (id.isEmpty()) return "Unknown"
+        return when {
+            id.startsWith("local_", ignoreCase = true) -> "WA power (Local)"
+            id.startsWith("3EB0", ignoreCase = true) -> "WhatsApp Web / Multi-Device"
+            id.startsWith("3A", ignoreCase = true) -> "iOS (WhatsApp)"
+            id.startsWith("2A", ignoreCase = true) -> "Business / Cloud API"
+            id.length == 32 && id.all { it in '0'..'9' || it in 'A'..'F' } -> "Android (Official)"
+            id.length in 18..24 && id.all { it in '0'..'9' || it in 'A'..'F' } -> "Desktop / Companion"
+            else -> "WhatsApp Client"
+        }
+    }
 }

@@ -85,6 +85,12 @@ data class PowerToolsState(
     val hiddenChatJids: Set<String> = emptySet(),
     val pinnedChatJids: Set<String> = emptySet(),
     val vaultPinHash: String = "",
+    val blueTickAfterReplyJids: Set<String> = emptySet(),
+    val chatGhostReadAlwaysJids: Set<String> = emptySet(),
+    val freezeLastSeen: Boolean = false,
+    val livePresenceToasts: Boolean = false,
+    val fakeRejectSilentJids: Set<String> = emptySet(),
+    val fakeRejectBusyJids: Set<String> = emptySet(),
 )
 
 class PowerSettingsStore(context: Context) {
@@ -132,6 +138,12 @@ class PowerSettingsStore(context: Context) {
             hiddenChatJids = decodeStringList(prefs[K_HIDDEN_CHATS_JSON]).toSet(),
             pinnedChatJids = decodeStringList(prefs[K_PINNED_CHATS_JSON]).toSet(),
             vaultPinHash = prefs[K_VAULT_PIN_HASH].orEmpty(),
+            blueTickAfterReplyJids = decodeStringList(prefs[K_BLUE_AFTER_REPLY_JSON]).toSet(),
+            chatGhostReadAlwaysJids = decodeStringList(prefs[K_CHAT_GHOST_READ_JSON]).toSet(),
+            freezeLastSeen = prefs[K_FREEZE_LAST_SEEN] ?: false,
+            livePresenceToasts = prefs[K_LIVE_PRESENCE_TOASTS] ?: false,
+            fakeRejectSilentJids = decodeStringList(prefs[K_FAKE_REJECT_SILENT_JSON]).toSet(),
+            fakeRejectBusyJids = decodeStringList(prefs[K_FAKE_REJECT_BUSY_JSON]).toSet(),
         )
     }
 
@@ -230,28 +242,48 @@ class PowerSettingsStore(context: Context) {
         store.edit { prefs -> prefs[K_APP_DND] = enabled }
     }
 
-    suspend fun setChatHidden(chatJid: String, hidden: Boolean) {
-        val clean = chatJid.trim()
-        if (clean.isEmpty()) return
-        store.edit { prefs ->
-            val cur = decodeStringList(prefs[K_HIDDEN_CHATS_JSON]).toMutableSet()
-            if (hidden) cur.add(clean) else cur.remove(clean)
-            prefs[K_HIDDEN_CHATS_JSON] = encodeStringList(cur.toList())
-        }
+    suspend fun setChatHidden(chatJid: String, hidden: Boolean) =
+        mutateStringSetKey(K_HIDDEN_CHATS_JSON, chatJid, hidden)
+
+    suspend fun setChatPinnedLocal(chatJid: String, pinned: Boolean) =
+        mutateStringSetKey(K_PINNED_CHATS_JSON, chatJid, pinned)
+
+    suspend fun setBlueTickAfterReply(chatJid: String, enabled: Boolean) =
+        mutateStringSetKey(K_BLUE_AFTER_REPLY_JSON, chatJid, enabled)
+
+    suspend fun setChatGhostReadAlways(chatJid: String, enabled: Boolean) =
+        mutateStringSetKey(K_CHAT_GHOST_READ_JSON, chatJid, enabled)
+
+    suspend fun setFakeRejectSilent(jid: String, enabled: Boolean) =
+        mutateStringSetKey(K_FAKE_REJECT_SILENT_JSON, jid, enabled)
+
+    suspend fun setFakeRejectBusy(jid: String, enabled: Boolean) =
+        mutateStringSetKey(K_FAKE_REJECT_BUSY_JSON, jid, enabled)
+
+    suspend fun setFreezeLastSeen(enabled: Boolean) {
+        store.edit { prefs -> prefs[K_FREEZE_LAST_SEEN] = enabled }
     }
 
-    suspend fun setChatPinnedLocal(chatJid: String, pinned: Boolean) {
-        val clean = chatJid.trim()
-        if (clean.isEmpty()) return
-        store.edit { prefs ->
-            val cur = decodeStringList(prefs[K_PINNED_CHATS_JSON]).toMutableSet()
-            if (pinned) cur.add(clean) else cur.remove(clean)
-            prefs[K_PINNED_CHATS_JSON] = encodeStringList(cur.toList())
-        }
+    suspend fun setLivePresenceToasts(enabled: Boolean) {
+        store.edit { prefs -> prefs[K_LIVE_PRESENCE_TOASTS] = enabled }
     }
 
     suspend fun setVaultPinHash(hash: String) {
         store.edit { prefs -> prefs[K_VAULT_PIN_HASH] = hash }
+    }
+
+    private suspend fun mutateStringSetKey(
+        key: Preferences.Key<String>,
+        item: String,
+        add: Boolean,
+    ) {
+        val clean = item.trim()
+        if (clean.isEmpty()) return
+        store.edit { prefs ->
+            val cur = decodeStringList(prefs[key]).toMutableSet()
+            if (add) cur.add(clean) else cur.remove(clean)
+            prefs[key] = encodeStringList(cur.toList())
+        }
     }
 
     companion object {
@@ -259,6 +291,12 @@ class PowerSettingsStore(context: Context) {
         private val K_HIDDEN_CHATS_JSON = stringPreferencesKey("hidden_chats_json")
         private val K_PINNED_CHATS_JSON = stringPreferencesKey("pinned_chats_json")
         private val K_VAULT_PIN_HASH = stringPreferencesKey("vault_pin_hash")
+        private val K_BLUE_AFTER_REPLY_JSON = stringPreferencesKey("blue_tick_after_reply_json")
+        private val K_CHAT_GHOST_READ_JSON = stringPreferencesKey("chat_ghost_read_json")
+        private val K_FREEZE_LAST_SEEN = booleanPreferencesKey("freeze_last_seen")
+        private val K_LIVE_PRESENCE_TOASTS = booleanPreferencesKey("live_presence_toasts")
+        private val K_FAKE_REJECT_SILENT_JSON = stringPreferencesKey("fake_reject_silent_json")
+        private val K_FAKE_REJECT_BUSY_JSON = stringPreferencesKey("fake_reject_busy_json")
         private val K_ANTI_DELETE = booleanPreferencesKey("anti_delete_enabled")
         private val K_ANTI_DELETE_NOTIFY = booleanPreferencesKey("anti_delete_notify")
         private val K_ANTI_VIEW_ONCE = booleanPreferencesKey("anti_view_once_enabled")

@@ -11,6 +11,7 @@ data class ExtractedMessagePayload(
     val isViewOnce: Boolean,
     val mediaProto: E2EMessage?,
     val fileName: String,
+    val isForwarded: Boolean = false,
 )
 
 object MessagePayloadExtractor {
@@ -130,6 +131,7 @@ object MessagePayloadExtractor {
             val et = inner.extendedTextMessage
             val txt = et.text
             val qid = if (et.hasContextInfo()) et.contextInfo.stanzaID else ""
+            val fwd = et.hasContextInfo() && et.contextInfo.isForwarded
             return ExtractedMessagePayload(
                 msgType = "text",
                 body = txt,
@@ -139,6 +141,7 @@ object MessagePayloadExtractor {
                 isViewOnce = wrapperVo,
                 mediaProto = null,
                 fileName = "",
+                isForwarded = fwd,
             )
         }
 
@@ -148,6 +151,7 @@ object MessagePayloadExtractor {
             val cap = im.caption
             val label = if (vo) "View-Once Photo" else "Photo"
             val qid = if (im.hasContextInfo()) im.contextInfo.stanzaID else ""
+            val fwd = im.hasContextInfo() && im.contextInfo.isForwarded
             return ExtractedMessagePayload(
                 msgType = "image",
                 body = cap.ifBlank { label },
@@ -157,6 +161,7 @@ object MessagePayloadExtractor {
                 isViewOnce = vo,
                 mediaProto = inner,
                 fileName = "",
+                isForwarded = fwd,
             )
         }
 
@@ -166,6 +171,7 @@ object MessagePayloadExtractor {
             val cap = vm.caption
             val label = if (vo) "View-Once Video" else "Video"
             val qid = if (vm.hasContextInfo()) vm.contextInfo.stanzaID else ""
+            val fwd = vm.hasContextInfo() && vm.contextInfo.isForwarded
             return ExtractedMessagePayload(
                 msgType = "video",
                 body = cap.ifBlank { label },
@@ -175,6 +181,7 @@ object MessagePayloadExtractor {
                 isViewOnce = vo,
                 mediaProto = inner,
                 fileName = "",
+                isForwarded = fwd,
             )
         }
 
@@ -188,6 +195,7 @@ object MessagePayloadExtractor {
                 else -> "Voice Note"
             }
             val qid = if (am.hasContextInfo()) am.contextInfo.stanzaID else ""
+            val fwd = am.hasContextInfo() && am.contextInfo.isForwarded
             return ExtractedMessagePayload(
                 msgType = "audio",
                 body = label,
@@ -197,6 +205,7 @@ object MessagePayloadExtractor {
                 isViewOnce = vo,
                 mediaProto = inner,
                 fileName = "",
+                isForwarded = fwd,
             )
         }
 
@@ -205,6 +214,7 @@ object MessagePayloadExtractor {
             val fn = dm.fileName.ifBlank { "Document" }
             val cap = dm.caption
             val qid = if (dm.hasContextInfo()) dm.contextInfo.stanzaID else ""
+            val fwd = dm.hasContextInfo() && dm.contextInfo.isForwarded
             return ExtractedMessagePayload(
                 msgType = "document",
                 body = if (cap.isNotBlank()) "$fn\n$cap" else fn,
@@ -214,12 +224,14 @@ object MessagePayloadExtractor {
                 isViewOnce = wrapperVo,
                 mediaProto = inner,
                 fileName = fn,
+                isForwarded = fwd,
             )
         }
 
         if (inner.hasStickerMessage()) {
             val sm = inner.stickerMessage
             val qid = if (sm.hasContextInfo()) sm.contextInfo.stanzaID else ""
+            val fwd = sm.hasContextInfo() && sm.contextInfo.isForwarded
             return ExtractedMessagePayload(
                 msgType = "sticker",
                 body = "[Sticker]",
@@ -229,6 +241,7 @@ object MessagePayloadExtractor {
                 isViewOnce = false,
                 mediaProto = inner,
                 fileName = "",
+                isForwarded = fwd,
             )
         }
 

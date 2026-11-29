@@ -82,6 +82,29 @@ using FnIsOnWhatsApp = BytesReturn* (*)(const char*, const char*);
 using FnGetProfilePicture = BytesReturn* (*)(const char*, const unsigned char*, int, const unsigned char*, int);
 using FnUpload = BytesReturn* (*)(const char*, const unsigned char*, int, int);
 
+// Shared Step 2 extended C signatures from libneonize.so
+using FnIdOnlyBytes = BytesReturn* (*)(const char*);
+using FnIdBoolBytes = BytesReturn* (*)(const char*, bool);
+using FnIdStrBytes = BytesReturn* (*)(const char*, const char*);
+using FnIdBufBytes = BytesReturn* (*)(const char*, const unsigned char*, int);
+using FnIdBufBoolBytes = BytesReturn* (*)(const char*, const unsigned char*, int, bool);
+using FnIdBufStr = char* (*)(const char*, const unsigned char*, int);
+using FnIdTwoBufStr = char* (*)(const char*, const unsigned char*, int, const unsigned char*, int);
+using FnIdBufCStrStr = char* (*)(const char*, const unsigned char*, int, const char*);
+using FnIdBufBoolStr = char* (*)(const char*, const unsigned char*, int, bool);
+using FnBuildEdit = BytesReturn* (*)(const char*, const unsigned char*, int, const char*, const unsigned char*, int);
+using FnBuildRevoke = BytesReturn* (*)(const char*, const unsigned char*, int, const unsigned char*, int, const char*);
+using FnPinMessage = BytesReturn* (*)(const char*, const unsigned char*, int, const unsigned char*, int, const char*, int);
+using FnSetDefaultDisappearingTimer = char* (*)(const char*, int64_t);
+using FnSetDisappearingTimer = char* (*)(const char*, const unsigned char*, int, int64_t, int64_t);
+using FnSetPrivacySetting = BytesReturn* (*)(const char*, const char*, const char*);
+using FnUpdateBlocklist = BytesReturn* (*)(const char*, const unsigned char*, int, const char*, const char*);
+using FnUpdateGroupParticipants = BytesReturn* (*)(const char*, const unsigned char*, int, const unsigned char*, int, const char*);
+using FnSetGroupTopic = char* (*)(const char*, const unsigned char*, int, const char*, const char*, const char*);
+using FnGetNewsletterMessages = BytesReturn* (*)(const char*, const unsigned char*, int, int, int);
+using FnGetNewsletterMessageUpdate = BytesReturn* (*)(const char*, const unsigned char*, int, int, int, int);
+using FnNewsletterSendReaction = char* (*)(const char*, const unsigned char*, int, int, const char*, const char*);
+
 using FnCallRegisterCallback = char* (*)(FnCallEventCb);
 using FnCallPlace = char* (*)(const char*, const char*, int);
 using FnCallIdAction = char* (*)(const char*, const char*);
@@ -123,6 +146,57 @@ struct NeonizeApi {
     FnIsOnWhatsApp IsOnWhatsApp = nullptr;
     FnGetProfilePicture GetProfilePicture = nullptr;
     FnUpload Upload = nullptr;
+
+    // Extended protocol symbols
+    FnBuildEdit BuildEdit = nullptr;
+    FnBuildRevoke BuildRevoke = nullptr;
+    FnPinMessage PinMessage = nullptr;
+    FnSetDefaultDisappearingTimer SetDefaultDisappearingTimer = nullptr;
+    FnSetDisappearingTimer SetDisappearingTimer = nullptr;
+    FnIdBufBytes GetUserInfo = nullptr;
+    FnIdBufBytes SetProfilePhoto = nullptr;
+    FnSendPresence SetPushName = nullptr;
+    FnCallPlayAudio SetStatusMessage = nullptr;
+    FnIdBoolBytes GetContactQRLink = nullptr;
+    FnIdStrBytes ResolveContactQRLink = nullptr;
+    FnIdOnlyBytes GetPrivacySettings = nullptr;
+    FnIdBoolBytes TryFetchPrivacySettings = nullptr;
+    FnSetPrivacySetting SetPrivacySetting = nullptr;
+    FnIdOnlyBytes GetStatusPrivacy = nullptr;
+    FnIdStrBytes GetBlocklist = nullptr;
+    FnUpdateBlocklist UpdateBlocklist = nullptr;
+    FnIdBufBytes GetGroupInfo = nullptr;
+    FnIdStrBytes GetGroupInfoFromLink = nullptr;
+    FnIdBufBytes CreateGroup = nullptr;
+    FnIdBufStr LeaveGroup = nullptr;
+    FnIdBufBoolBytes GetGroupInviteLink = nullptr;
+    FnIdStrBytes JoinGroupWithLink = nullptr;
+    FnUpdateGroupParticipants UpdateGroupParticipants = nullptr;
+    FnIdBufCStrStr SetGroupName = nullptr;
+    FnSendMessage SetGroupPhoto = nullptr;
+    FnSetGroupTopic SetGroupTopic = nullptr;
+    FnIdBufBoolStr SetGroupAnnounce = nullptr;
+    FnIdBufBoolStr SetGroupLocked = nullptr;
+    FnIdBufBoolStr SetGroupJoinApprovalMode = nullptr;
+    FnIdBufCStrStr SetGroupMemberAddMode = nullptr;
+    FnIdBufBytes GetSubGroups = nullptr;
+    FnIdBufBytes GetLinkedGroupsParticipants = nullptr;
+    FnIdTwoBufStr LinkGroup = nullptr;
+    FnIdTwoBufStr UnlinkGroup = nullptr;
+    FnIdOnlyBytes GetSubscribedNewsletters = nullptr;
+    FnIdBufBytes CreateNewsletter = nullptr;
+    FnIdBufBytes GetNewsletterInfo = nullptr;
+    FnIdStrBytes GetNewsletterInfoWithInvite = nullptr;
+    FnGetNewsletterMessages GetNewsletterMessages = nullptr;
+    FnGetNewsletterMessageUpdate GetNewsletterMessageUpdate = nullptr;
+    FnIdBufStr FollowNewsletter = nullptr;
+    FnIdBufStr UnfollowNewsletter = nullptr;
+    FnIdBufBoolStr NewsletterToggleMute = nullptr;
+    FnIdBufBytes NewsletterSubscribeLiveUpdates = nullptr;
+    FnIdTwoBufStr NewsletterMarkViewed = nullptr;
+    FnNewsletterSendReaction NewsletterSendReaction = nullptr;
+    FnUpload UploadNewsletter = nullptr;
+    FnIdBufCStrStr RejectCall = nullptr;
 
     FnCallRegisterCallback CallRegisterCallback = nullptr;
     FnCallPlace CallPlace = nullptr;
@@ -358,6 +432,14 @@ bool resolveSym(void* handle, const char* name, T& target) {
     return true;
 }
 
+template <typename T>
+void resolveOptionalSym(void* handle, const char* name, T& target) {
+    target = reinterpret_cast<T>(dlsym(handle, name));
+    if (!target) {
+        LOGE("Optional symbol missing in libneonize.so: %s", name);
+    }
+}
+
 bool ensureApiLoaded() {
     if (g_api.handle) return true;
     void* handle = dlopen("libneonize.so", RTLD_NOW | RTLD_GLOBAL);
@@ -420,9 +502,125 @@ bool ensureApiLoaded() {
     if (!ok) {
         return false;
     }
+
+    resolveOptionalSym(handle, "BuildEdit", g_api.BuildEdit);
+    resolveOptionalSym(handle, "BuildRevoke", g_api.BuildRevoke);
+    resolveOptionalSym(handle, "PinMessage", g_api.PinMessage);
+    resolveOptionalSym(handle, "SetDefaultDisappearingTimer", g_api.SetDefaultDisappearingTimer);
+    resolveOptionalSym(handle, "SetDisappearingTimer", g_api.SetDisappearingTimer);
+    resolveOptionalSym(handle, "GetUserInfo", g_api.GetUserInfo);
+    resolveOptionalSym(handle, "SetProfilePhoto", g_api.SetProfilePhoto);
+    resolveOptionalSym(handle, "SetPushName", g_api.SetPushName);
+    resolveOptionalSym(handle, "SetStatusMessage", g_api.SetStatusMessage);
+    resolveOptionalSym(handle, "GetContactQRLink", g_api.GetContactQRLink);
+    resolveOptionalSym(handle, "ResolveContactQRLink", g_api.ResolveContactQRLink);
+    resolveOptionalSym(handle, "GetPrivacySettings", g_api.GetPrivacySettings);
+    resolveOptionalSym(handle, "TryFetchPrivacySettings", g_api.TryFetchPrivacySettings);
+    resolveOptionalSym(handle, "SetPrivacySetting", g_api.SetPrivacySetting);
+    resolveOptionalSym(handle, "GetStatusPrivacy", g_api.GetStatusPrivacy);
+    resolveOptionalSym(handle, "GetBlocklist", g_api.GetBlocklist);
+    resolveOptionalSym(handle, "UpdateBlocklist", g_api.UpdateBlocklist);
+    resolveOptionalSym(handle, "GetGroupInfo", g_api.GetGroupInfo);
+    resolveOptionalSym(handle, "GetGroupInfoFromLink", g_api.GetGroupInfoFromLink);
+    resolveOptionalSym(handle, "CreateGroup", g_api.CreateGroup);
+    resolveOptionalSym(handle, "LeaveGroup", g_api.LeaveGroup);
+    resolveOptionalSym(handle, "GetGroupInviteLink", g_api.GetGroupInviteLink);
+    resolveOptionalSym(handle, "JoinGroupWithLink", g_api.JoinGroupWithLink);
+    resolveOptionalSym(handle, "UpdateGroupParticipants", g_api.UpdateGroupParticipants);
+    resolveOptionalSym(handle, "SetGroupName", g_api.SetGroupName);
+    resolveOptionalSym(handle, "SetGroupPhoto", g_api.SetGroupPhoto);
+    resolveOptionalSym(handle, "SetGroupTopic", g_api.SetGroupTopic);
+    resolveOptionalSym(handle, "SetGroupAnnounce", g_api.SetGroupAnnounce);
+    resolveOptionalSym(handle, "SetGroupLocked", g_api.SetGroupLocked);
+    resolveOptionalSym(handle, "SetGroupJoinApprovalMode", g_api.SetGroupJoinApprovalMode);
+    resolveOptionalSym(handle, "SetGroupMemberAddMode", g_api.SetGroupMemberAddMode);
+    resolveOptionalSym(handle, "GetSubGroups", g_api.GetSubGroups);
+    resolveOptionalSym(handle, "GetLinkedGroupsParticipants", g_api.GetLinkedGroupsParticipants);
+    resolveOptionalSym(handle, "LinkGroup", g_api.LinkGroup);
+    resolveOptionalSym(handle, "UnlinkGroup", g_api.UnlinkGroup);
+    resolveOptionalSym(handle, "GetSubscribedNewsletters", g_api.GetSubscribedNewsletters);
+    resolveOptionalSym(handle, "CreateNewsletter", g_api.CreateNewsletter);
+    resolveOptionalSym(handle, "GetNewsletterInfo", g_api.GetNewsletterInfo);
+    resolveOptionalSym(handle, "GetNewsletterInfoWithInvite", g_api.GetNewsletterInfoWithInvite);
+    resolveOptionalSym(handle, "GetNewsletterMessages", g_api.GetNewsletterMessages);
+    resolveOptionalSym(handle, "GetNewsletterMessageUpdate", g_api.GetNewsletterMessageUpdate);
+    resolveOptionalSym(handle, "FollowNewsletter", g_api.FollowNewsletter);
+    resolveOptionalSym(handle, "UnfollowNewsletter", g_api.UnfollowNewsletter);
+    resolveOptionalSym(handle, "NewsletterToggleMute", g_api.NewsletterToggleMute);
+    resolveOptionalSym(handle, "NewsletterSubscribeLiveUpdates", g_api.NewsletterSubscribeLiveUpdates);
+    resolveOptionalSym(handle, "NewsletterMarkViewed", g_api.NewsletterMarkViewed);
+    resolveOptionalSym(handle, "NewsletterSendReaction", g_api.NewsletterSendReaction);
+    resolveOptionalSym(handle, "UploadNewsletter", g_api.UploadNewsletter);
+    resolveOptionalSym(handle, "RejectCall", g_api.RejectCall);
+
     g_api.handle = handle;
     LOGI("Loaded libneonize.so symbols successfully");
     return true;
+}
+
+jbyteArray callIdOnlyBytes(JNIEnv* env, FnIdOnlyBytes fn, jstring uuid) {
+    if (!ensureApiLoaded() || !fn) return nullptr;
+    std::string id = jstringToStdString(env, uuid);
+    return consumeBytesReturn(env, fn(id.c_str()));
+}
+
+jbyteArray callIdBoolBytes(JNIEnv* env, FnIdBoolBytes fn, jstring uuid, jboolean flag) {
+    if (!ensureApiLoaded() || !fn) return nullptr;
+    std::string id = jstringToStdString(env, uuid);
+    return consumeBytesReturn(env, fn(id.c_str(), flag == JNI_TRUE));
+}
+
+jbyteArray callIdStrBytes(JNIEnv* env, FnIdStrBytes fn, jstring uuid, jstring arg) {
+    if (!ensureApiLoaded() || !fn) return nullptr;
+    std::string id = jstringToStdString(env, uuid);
+    std::string a = jstringToStdString(env, arg);
+    return consumeBytesReturn(env, fn(id.c_str(), a.c_str()));
+}
+
+jbyteArray callIdBufBytes(JNIEnv* env, FnIdBufBytes fn, jstring uuid, jbyteArray bufBytes) {
+    if (!ensureApiLoaded() || !fn) return nullptr;
+    std::string id = jstringToStdString(env, uuid);
+    std::vector<uint8_t> buf = jbyteArrayToVec(env, bufBytes);
+    return consumeBytesReturn(env, fn(id.c_str(), buf.empty() ? nullptr : buf.data(), static_cast<int>(buf.size())));
+}
+
+jstring callIdBufStr(JNIEnv* env, FnIdBufStr fn, jstring uuid, jbyteArray jidBytes) {
+    if (!ensureApiLoaded() || !fn) return utf8ToJString(env, "libneonize.so symbol unavailable");
+    std::string id = jstringToStdString(env, uuid);
+    std::vector<uint8_t> jid = jbyteArrayToVec(env, jidBytes);
+    return consumeCString(env, fn(id.c_str(), jid.empty() ? nullptr : jid.data(), static_cast<int>(jid.size())));
+}
+
+jstring callIdTwoBufStr(JNIEnv* env, FnIdTwoBufStr fn, jstring uuid, jbyteArray firstBytes, jbyteArray secondBytes) {
+    if (!ensureApiLoaded() || !fn) return utf8ToJString(env, "libneonize.so symbol unavailable");
+    std::string id = jstringToStdString(env, uuid);
+    std::vector<uint8_t> b1 = jbyteArrayToVec(env, firstBytes);
+    std::vector<uint8_t> b2 = jbyteArrayToVec(env, secondBytes);
+    return consumeCString(
+        env,
+        fn(
+            id.c_str(),
+            b1.empty() ? nullptr : b1.data(),
+            static_cast<int>(b1.size()),
+            b2.empty() ? nullptr : b2.data(),
+            static_cast<int>(b2.size())
+        )
+    );
+}
+
+jstring callIdBufCStrStr(JNIEnv* env, FnIdBufCStrStr fn, jstring uuid, jbyteArray jidBytes, jstring arg) {
+    if (!ensureApiLoaded() || !fn) return utf8ToJString(env, "libneonize.so symbol unavailable");
+    std::string id = jstringToStdString(env, uuid);
+    std::vector<uint8_t> jid = jbyteArrayToVec(env, jidBytes);
+    std::string s = jstringToStdString(env, arg);
+    return consumeCString(env, fn(id.c_str(), jid.empty() ? nullptr : jid.data(), static_cast<int>(jid.size()), s.c_str()));
+}
+
+jstring callIdBufBoolStr(JNIEnv* env, FnIdBufBoolStr fn, jstring uuid, jbyteArray jidBytes, jboolean flag) {
+    if (!ensureApiLoaded() || !fn) return utf8ToJString(env, "libneonize.so symbol unavailable");
+    std::string id = jstringToStdString(env, uuid);
+    std::vector<uint8_t> jid = jbyteArrayToVec(env, jidBytes);
+    return consumeCString(env, fn(id.c_str(), jid.empty() ? nullptr : jid.data(), static_cast<int>(jid.size()), flag == JNI_TRUE));
 }
 
 }  // namespace
@@ -1070,4 +1268,471 @@ Java_kt_sanatani_wapower_jni_NeonizeBridge_nativeCallSendReaction(
     std::string cid = jstringToStdString(env, callId);
     std::string rx = jstringToStdString(env, reaction);
     return consumeCString(env, g_api.CallSendReaction(id.c_str(), cid.c_str(), rx.c_str()));
+}
+
+// ---- Extended Messaging, Profile, Privacy, Group, Community & Newsletter JNI ----
+
+extern "C" JNIEXPORT jbyteArray JNICALL
+Java_kt_sanatani_wapower_jni_NeonizeBridge_nativeBuildEdit(
+    JNIEnv* env, jobject, jstring uuid, jbyteArray chatJidBytes, jstring msgId, jbyteArray newContentBytes
+) {
+    if (!ensureApiLoaded() || !g_api.BuildEdit) return nullptr;
+    std::string id = jstringToStdString(env, uuid);
+    std::vector<uint8_t> chat = jbyteArrayToVec(env, chatJidBytes);
+    std::string mid = jstringToStdString(env, msgId);
+    std::vector<uint8_t> msg = jbyteArrayToVec(env, newContentBytes);
+    return consumeBytesReturn(
+        env,
+        g_api.BuildEdit(
+            id.c_str(),
+            chat.empty() ? nullptr : chat.data(),
+            static_cast<int>(chat.size()),
+            mid.c_str(),
+            msg.empty() ? nullptr : msg.data(),
+            static_cast<int>(msg.size())
+        )
+    );
+}
+
+extern "C" JNIEXPORT jbyteArray JNICALL
+Java_kt_sanatani_wapower_jni_NeonizeBridge_nativeBuildRevoke(
+    JNIEnv* env, jobject, jstring uuid, jbyteArray chatJidBytes, jbyteArray senderJidBytes, jstring msgId
+) {
+    if (!ensureApiLoaded() || !g_api.BuildRevoke) return nullptr;
+    std::string id = jstringToStdString(env, uuid);
+    std::vector<uint8_t> chat = jbyteArrayToVec(env, chatJidBytes);
+    std::vector<uint8_t> sender = jbyteArrayToVec(env, senderJidBytes);
+    std::string mid = jstringToStdString(env, msgId);
+    return consumeBytesReturn(
+        env,
+        g_api.BuildRevoke(
+            id.c_str(),
+            chat.empty() ? nullptr : chat.data(),
+            static_cast<int>(chat.size()),
+            sender.empty() ? nullptr : sender.data(),
+            static_cast<int>(sender.size()),
+            mid.c_str()
+        )
+    );
+}
+
+extern "C" JNIEXPORT jbyteArray JNICALL
+Java_kt_sanatani_wapower_jni_NeonizeBridge_nativePinMessage(
+    JNIEnv* env, jobject, jstring uuid, jbyteArray chatJidBytes, jbyteArray senderJidBytes, jstring msgId, jint seconds
+) {
+    if (!ensureApiLoaded() || !g_api.PinMessage) return nullptr;
+    std::string id = jstringToStdString(env, uuid);
+    std::vector<uint8_t> chat = jbyteArrayToVec(env, chatJidBytes);
+    std::vector<uint8_t> sender = jbyteArrayToVec(env, senderJidBytes);
+    std::string mid = jstringToStdString(env, msgId);
+    return consumeBytesReturn(
+        env,
+        g_api.PinMessage(
+            id.c_str(),
+            chat.empty() ? nullptr : chat.data(),
+            static_cast<int>(chat.size()),
+            sender.empty() ? nullptr : sender.data(),
+            static_cast<int>(sender.size()),
+            mid.c_str(),
+            static_cast<int>(seconds)
+        )
+    );
+}
+
+extern "C" JNIEXPORT jstring JNICALL
+Java_kt_sanatani_wapower_jni_NeonizeBridge_nativeSetDefaultDisappearingTimer(
+    JNIEnv* env, jobject, jstring uuid, jlong timerNanos
+) {
+    if (!ensureApiLoaded() || !g_api.SetDefaultDisappearingTimer) return utf8ToJString(env, "symbol unavailable");
+    std::string id = jstringToStdString(env, uuid);
+    return consumeCString(env, g_api.SetDefaultDisappearingTimer(id.c_str(), static_cast<int64_t>(timerNanos)));
+}
+
+extern "C" JNIEXPORT jstring JNICALL
+Java_kt_sanatani_wapower_jni_NeonizeBridge_nativeSetDisappearingTimer(
+    JNIEnv* env, jobject, jstring uuid, jbyteArray jidBytes, jlong timerNanos, jlong settingTsMillis
+) {
+    if (!ensureApiLoaded() || !g_api.SetDisappearingTimer) return utf8ToJString(env, "symbol unavailable");
+    std::string id = jstringToStdString(env, uuid);
+    std::vector<uint8_t> jid = jbyteArrayToVec(env, jidBytes);
+    return consumeCString(
+        env,
+        g_api.SetDisappearingTimer(
+            id.c_str(),
+            jid.empty() ? nullptr : jid.data(),
+            static_cast<int>(jid.size()),
+            static_cast<int64_t>(timerNanos),
+            static_cast<int64_t>(settingTsMillis)
+        )
+    );
+}
+
+extern "C" JNIEXPORT jbyteArray JNICALL
+Java_kt_sanatani_wapower_jni_NeonizeBridge_nativeGetUserInfo(JNIEnv* env, jobject, jstring uuid, jbyteArray jidArrayBytes) {
+    return callIdBufBytes(env, g_api.GetUserInfo, uuid, jidArrayBytes);
+}
+
+extern "C" JNIEXPORT jbyteArray JNICALL
+Java_kt_sanatani_wapower_jni_NeonizeBridge_nativeSetProfilePhoto(JNIEnv* env, jobject, jstring uuid, jbyteArray photoBytes) {
+    return callIdBufBytes(env, g_api.SetProfilePhoto, uuid, photoBytes);
+}
+
+extern "C" JNIEXPORT jstring JNICALL
+Java_kt_sanatani_wapower_jni_NeonizeBridge_nativeSetPushName(JNIEnv* env, jobject, jstring uuid, jstring name) {
+    if (!ensureApiLoaded() || !g_api.SetPushName) return utf8ToJString(env, "symbol unavailable");
+    std::string id = jstringToStdString(env, uuid);
+    std::string nm = jstringToStdString(env, name);
+    return consumeCString(env, g_api.SetPushName(id.c_str(), nm.c_str()));
+}
+
+extern "C" JNIEXPORT jstring JNICALL
+Java_kt_sanatani_wapower_jni_NeonizeBridge_nativeSetStatusMessage(
+    JNIEnv* env, jobject, jstring uuid, jstring msg, jstring emoji, jint seconds
+) {
+    if (!ensureApiLoaded() || !g_api.SetStatusMessage) return utf8ToJString(env, "symbol unavailable");
+    std::string id = jstringToStdString(env, uuid);
+    std::string m = jstringToStdString(env, msg);
+    std::string e = jstringToStdString(env, emoji);
+    return consumeCString(env, g_api.SetStatusMessage(id.c_str(), m.c_str(), e.c_str(), static_cast<int>(seconds)));
+}
+
+extern "C" JNIEXPORT jbyteArray JNICALL
+Java_kt_sanatani_wapower_jni_NeonizeBridge_nativeGetContactQRLink(JNIEnv* env, jobject, jstring uuid, jboolean revoke) {
+    return callIdBoolBytes(env, g_api.GetContactQRLink, uuid, revoke);
+}
+
+extern "C" JNIEXPORT jbyteArray JNICALL
+Java_kt_sanatani_wapower_jni_NeonizeBridge_nativeResolveContactQRLink(JNIEnv* env, jobject, jstring uuid, jstring code) {
+    return callIdStrBytes(env, g_api.ResolveContactQRLink, uuid, code);
+}
+
+extern "C" JNIEXPORT jbyteArray JNICALL
+Java_kt_sanatani_wapower_jni_NeonizeBridge_nativeGetPrivacySettings(JNIEnv* env, jobject, jstring uuid) {
+    return callIdOnlyBytes(env, g_api.GetPrivacySettings, uuid);
+}
+
+extern "C" JNIEXPORT jbyteArray JNICALL
+Java_kt_sanatani_wapower_jni_NeonizeBridge_nativeTryFetchPrivacySettings(JNIEnv* env, jobject, jstring uuid, jboolean ignoreCache) {
+    return callIdBoolBytes(env, g_api.TryFetchPrivacySettings, uuid, ignoreCache);
+}
+
+extern "C" JNIEXPORT jbyteArray JNICALL
+Java_kt_sanatani_wapower_jni_NeonizeBridge_nativeSetPrivacySetting(JNIEnv* env, jobject, jstring uuid, jstring name, jstring value) {
+    if (!ensureApiLoaded() || !g_api.SetPrivacySetting) return nullptr;
+    std::string id = jstringToStdString(env, uuid);
+    std::string k = jstringToStdString(env, name);
+    std::string v = jstringToStdString(env, value);
+    return consumeBytesReturn(env, g_api.SetPrivacySetting(id.c_str(), k.c_str(), v.c_str()));
+}
+
+extern "C" JNIEXPORT jbyteArray JNICALL
+Java_kt_sanatani_wapower_jni_NeonizeBridge_nativeGetStatusPrivacy(JNIEnv* env, jobject, jstring uuid) {
+    return callIdOnlyBytes(env, g_api.GetStatusPrivacy, uuid);
+}
+
+extern "C" JNIEXPORT jbyteArray JNICALL
+Java_kt_sanatani_wapower_jni_NeonizeBridge_nativeGetBlocklist(JNIEnv* env, jobject, jstring uuid, jstring dhash) {
+    return callIdStrBytes(env, g_api.GetBlocklist, uuid, dhash);
+}
+
+extern "C" JNIEXPORT jbyteArray JNICALL
+Java_kt_sanatani_wapower_jni_NeonizeBridge_nativeUpdateBlocklist(
+    JNIEnv* env, jobject, jstring uuid, jbyteArray jidBytes, jstring action, jstring dhash
+) {
+    if (!ensureApiLoaded() || !g_api.UpdateBlocklist) return nullptr;
+    std::string id = jstringToStdString(env, uuid);
+    std::vector<uint8_t> jid = jbyteArrayToVec(env, jidBytes);
+    std::string act = jstringToStdString(env, action);
+    std::string dh = jstringToStdString(env, dhash);
+    return consumeBytesReturn(
+        env,
+        g_api.UpdateBlocklist(id.c_str(), jid.empty() ? nullptr : jid.data(), static_cast<int>(jid.size()), act.c_str(), dh.c_str())
+    );
+}
+
+extern "C" JNIEXPORT jbyteArray JNICALL
+Java_kt_sanatani_wapower_jni_NeonizeBridge_nativeGetGroupInfo(JNIEnv* env, jobject, jstring uuid, jbyteArray jidBytes) {
+    return callIdBufBytes(env, g_api.GetGroupInfo, uuid, jidBytes);
+}
+
+extern "C" JNIEXPORT jbyteArray JNICALL
+Java_kt_sanatani_wapower_jni_NeonizeBridge_nativeGetGroupInfoFromLink(JNIEnv* env, jobject, jstring uuid, jstring code) {
+    return callIdStrBytes(env, g_api.GetGroupInfoFromLink, uuid, code);
+}
+
+extern "C" JNIEXPORT jbyteArray JNICALL
+Java_kt_sanatani_wapower_jni_NeonizeBridge_nativeCreateGroup(JNIEnv* env, jobject, jstring uuid, jbyteArray reqCreateGroupBytes) {
+    return callIdBufBytes(env, g_api.CreateGroup, uuid, reqCreateGroupBytes);
+}
+
+extern "C" JNIEXPORT jstring JNICALL
+Java_kt_sanatani_wapower_jni_NeonizeBridge_nativeLeaveGroup(JNIEnv* env, jobject, jstring uuid, jbyteArray jidBytes) {
+    return callIdBufStr(env, g_api.LeaveGroup, uuid, jidBytes);
+}
+
+extern "C" JNIEXPORT jbyteArray JNICALL
+Java_kt_sanatani_wapower_jni_NeonizeBridge_nativeGetGroupInviteLink(
+    JNIEnv* env, jobject, jstring uuid, jbyteArray jidBytes, jboolean revoke
+) {
+    if (!ensureApiLoaded() || !g_api.GetGroupInviteLink) return nullptr;
+    std::string id = jstringToStdString(env, uuid);
+    std::vector<uint8_t> jid = jbyteArrayToVec(env, jidBytes);
+    return consumeBytesReturn(
+        env,
+        g_api.GetGroupInviteLink(id.c_str(), jid.empty() ? nullptr : jid.data(), static_cast<int>(jid.size()), revoke == JNI_TRUE)
+    );
+}
+
+extern "C" JNIEXPORT jbyteArray JNICALL
+Java_kt_sanatani_wapower_jni_NeonizeBridge_nativeJoinGroupWithLink(JNIEnv* env, jobject, jstring uuid, jstring code) {
+    return callIdStrBytes(env, g_api.JoinGroupWithLink, uuid, code);
+}
+
+extern "C" JNIEXPORT jbyteArray JNICALL
+Java_kt_sanatani_wapower_jni_NeonizeBridge_nativeUpdateGroupParticipants(
+    JNIEnv* env, jobject, jstring uuid, jbyteArray jidBytes, jbyteArray participantsJidsBytes, jstring action
+) {
+    if (!ensureApiLoaded() || !g_api.UpdateGroupParticipants) return nullptr;
+    std::string id = jstringToStdString(env, uuid);
+    std::vector<uint8_t> jid = jbyteArrayToVec(env, jidBytes);
+    std::vector<uint8_t> parts = jbyteArrayToVec(env, participantsJidsBytes);
+    std::string act = jstringToStdString(env, action);
+    return consumeBytesReturn(
+        env,
+        g_api.UpdateGroupParticipants(
+            id.c_str(),
+            jid.empty() ? nullptr : jid.data(),
+            static_cast<int>(jid.size()),
+            parts.empty() ? nullptr : parts.data(),
+            static_cast<int>(parts.size()),
+            act.c_str()
+        )
+    );
+}
+
+extern "C" JNIEXPORT jstring JNICALL
+Java_kt_sanatani_wapower_jni_NeonizeBridge_nativeSetGroupName(JNIEnv* env, jobject, jstring uuid, jbyteArray jidBytes, jstring name) {
+    return callIdBufCStrStr(env, g_api.SetGroupName, uuid, jidBytes, name);
+}
+
+extern "C" JNIEXPORT jbyteArray JNICALL
+Java_kt_sanatani_wapower_jni_NeonizeBridge_nativeSetGroupPhoto(
+    JNIEnv* env, jobject, jstring uuid, jbyteArray jidBytes, jbyteArray photoBytes
+) {
+    if (!ensureApiLoaded() || !g_api.SetGroupPhoto) return nullptr;
+    std::string id = jstringToStdString(env, uuid);
+    std::vector<uint8_t> jid = jbyteArrayToVec(env, jidBytes);
+    std::vector<uint8_t> photo = jbyteArrayToVec(env, photoBytes);
+    return consumeBytesReturn(
+        env,
+        g_api.SetGroupPhoto(
+            id.c_str(),
+            jid.empty() ? nullptr : jid.data(),
+            static_cast<int>(jid.size()),
+            photo.empty() ? nullptr : photo.data(),
+            static_cast<int>(photo.size())
+        )
+    );
+}
+
+extern "C" JNIEXPORT jstring JNICALL
+Java_kt_sanatani_wapower_jni_NeonizeBridge_nativeSetGroupTopic(
+    JNIEnv* env, jobject, jstring uuid, jbyteArray jidBytes, jstring prevId, jstring newId, jstring topic
+) {
+    if (!ensureApiLoaded() || !g_api.SetGroupTopic) return utf8ToJString(env, "symbol unavailable");
+    std::string id = jstringToStdString(env, uuid);
+    std::vector<uint8_t> jid = jbyteArrayToVec(env, jidBytes);
+    std::string p = jstringToStdString(env, prevId);
+    std::string n = jstringToStdString(env, newId);
+    std::string t = jstringToStdString(env, topic);
+    return consumeCString(
+        env,
+        g_api.SetGroupTopic(id.c_str(), jid.empty() ? nullptr : jid.data(), static_cast<int>(jid.size()), p.c_str(), n.c_str(), t.c_str())
+    );
+}
+
+extern "C" JNIEXPORT jstring JNICALL
+Java_kt_sanatani_wapower_jni_NeonizeBridge_nativeSetGroupAnnounce(
+    JNIEnv* env, jobject, jstring uuid, jbyteArray jidBytes, jboolean announce
+) {
+    return callIdBufBoolStr(env, g_api.SetGroupAnnounce, uuid, jidBytes, announce);
+}
+
+extern "C" JNIEXPORT jstring JNICALL
+Java_kt_sanatani_wapower_jni_NeonizeBridge_nativeSetGroupLocked(
+    JNIEnv* env, jobject, jstring uuid, jbyteArray jidBytes, jboolean locked
+) {
+    return callIdBufBoolStr(env, g_api.SetGroupLocked, uuid, jidBytes, locked);
+}
+
+extern "C" JNIEXPORT jstring JNICALL
+Java_kt_sanatani_wapower_jni_NeonizeBridge_nativeSetGroupJoinApprovalMode(
+    JNIEnv* env, jobject, jstring uuid, jbyteArray jidBytes, jboolean mode
+) {
+    return callIdBufBoolStr(env, g_api.SetGroupJoinApprovalMode, uuid, jidBytes, mode);
+}
+
+extern "C" JNIEXPORT jstring JNICALL
+Java_kt_sanatani_wapower_jni_NeonizeBridge_nativeSetGroupMemberAddMode(
+    JNIEnv* env, jobject, jstring uuid, jbyteArray jidBytes, jstring mode
+) {
+    return callIdBufCStrStr(env, g_api.SetGroupMemberAddMode, uuid, jidBytes, mode);
+}
+
+extern "C" JNIEXPORT jbyteArray JNICALL
+Java_kt_sanatani_wapower_jni_NeonizeBridge_nativeGetSubGroups(JNIEnv* env, jobject, jstring uuid, jbyteArray jidBytes) {
+    return callIdBufBytes(env, g_api.GetSubGroups, uuid, jidBytes);
+}
+
+extern "C" JNIEXPORT jbyteArray JNICALL
+Java_kt_sanatani_wapower_jni_NeonizeBridge_nativeGetLinkedGroupsParticipants(
+    JNIEnv* env, jobject, jstring uuid, jbyteArray jidBytes
+) {
+    return callIdBufBytes(env, g_api.GetLinkedGroupsParticipants, uuid, jidBytes);
+}
+
+extern "C" JNIEXPORT jstring JNICALL
+Java_kt_sanatani_wapower_jni_NeonizeBridge_nativeLinkGroup(
+    JNIEnv* env, jobject, jstring uuid, jbyteArray parentJidBytes, jbyteArray childJidBytes
+) {
+    return callIdTwoBufStr(env, g_api.LinkGroup, uuid, parentJidBytes, childJidBytes);
+}
+
+extern "C" JNIEXPORT jstring JNICALL
+Java_kt_sanatani_wapower_jni_NeonizeBridge_nativeUnlinkGroup(
+    JNIEnv* env, jobject, jstring uuid, jbyteArray parentJidBytes, jbyteArray childJidBytes
+) {
+    return callIdTwoBufStr(env, g_api.UnlinkGroup, uuid, parentJidBytes, childJidBytes);
+}
+
+extern "C" JNIEXPORT jbyteArray JNICALL
+Java_kt_sanatani_wapower_jni_NeonizeBridge_nativeGetSubscribedNewsletters(JNIEnv* env, jobject, jstring uuid) {
+    return callIdOnlyBytes(env, g_api.GetSubscribedNewsletters, uuid);
+}
+
+extern "C" JNIEXPORT jbyteArray JNICALL
+Java_kt_sanatani_wapower_jni_NeonizeBridge_nativeCreateNewsletter(JNIEnv* env, jobject, jstring uuid, jbyteArray paramsBytes) {
+    return callIdBufBytes(env, g_api.CreateNewsletter, uuid, paramsBytes);
+}
+
+extern "C" JNIEXPORT jbyteArray JNICALL
+Java_kt_sanatani_wapower_jni_NeonizeBridge_nativeGetNewsletterInfo(JNIEnv* env, jobject, jstring uuid, jbyteArray jidBytes) {
+    return callIdBufBytes(env, g_api.GetNewsletterInfo, uuid, jidBytes);
+}
+
+extern "C" JNIEXPORT jbyteArray JNICALL
+Java_kt_sanatani_wapower_jni_NeonizeBridge_nativeGetNewsletterInfoWithInvite(JNIEnv* env, jobject, jstring uuid, jstring key) {
+    return callIdStrBytes(env, g_api.GetNewsletterInfoWithInvite, uuid, key);
+}
+
+extern "C" JNIEXPORT jbyteArray JNICALL
+Java_kt_sanatani_wapower_jni_NeonizeBridge_nativeGetNewsletterMessages(
+    JNIEnv* env, jobject, jstring uuid, jbyteArray jidBytes, jint count, jint before
+) {
+    if (!ensureApiLoaded() || !g_api.GetNewsletterMessages) return nullptr;
+    std::string id = jstringToStdString(env, uuid);
+    std::vector<uint8_t> jid = jbyteArrayToVec(env, jidBytes);
+    return consumeBytesReturn(
+        env,
+        g_api.GetNewsletterMessages(
+            id.c_str(),
+            jid.empty() ? nullptr : jid.data(),
+            static_cast<int>(jid.size()),
+            static_cast<int>(count),
+            static_cast<int>(before)
+        )
+    );
+}
+
+extern "C" JNIEXPORT jbyteArray JNICALL
+Java_kt_sanatani_wapower_jni_NeonizeBridge_nativeGetNewsletterMessageUpdate(
+    JNIEnv* env, jobject, jstring uuid, jbyteArray jidBytes, jint count, jint since, jint after
+) {
+    if (!ensureApiLoaded() || !g_api.GetNewsletterMessageUpdate) return nullptr;
+    std::string id = jstringToStdString(env, uuid);
+    std::vector<uint8_t> jid = jbyteArrayToVec(env, jidBytes);
+    return consumeBytesReturn(
+        env,
+        g_api.GetNewsletterMessageUpdate(
+            id.c_str(),
+            jid.empty() ? nullptr : jid.data(),
+            static_cast<int>(jid.size()),
+            static_cast<int>(count),
+            static_cast<int>(since),
+            static_cast<int>(after)
+        )
+    );
+}
+
+extern "C" JNIEXPORT jstring JNICALL
+Java_kt_sanatani_wapower_jni_NeonizeBridge_nativeFollowNewsletter(JNIEnv* env, jobject, jstring uuid, jbyteArray jidBytes) {
+    return callIdBufStr(env, g_api.FollowNewsletter, uuid, jidBytes);
+}
+
+extern "C" JNIEXPORT jstring JNICALL
+Java_kt_sanatani_wapower_jni_NeonizeBridge_nativeUnfollowNewsletter(JNIEnv* env, jobject, jstring uuid, jbyteArray jidBytes) {
+    return callIdBufStr(env, g_api.UnfollowNewsletter, uuid, jidBytes);
+}
+
+extern "C" JNIEXPORT jstring JNICALL
+Java_kt_sanatani_wapower_jni_NeonizeBridge_nativeNewsletterToggleMute(
+    JNIEnv* env, jobject, jstring uuid, jbyteArray jidBytes, jboolean mute
+) {
+    return callIdBufBoolStr(env, g_api.NewsletterToggleMute, uuid, jidBytes, mute);
+}
+
+extern "C" JNIEXPORT jbyteArray JNICALL
+Java_kt_sanatani_wapower_jni_NeonizeBridge_nativeNewsletterSubscribeLiveUpdates(
+    JNIEnv* env, jobject, jstring uuid, jbyteArray jidBytes
+) {
+    return callIdBufBytes(env, g_api.NewsletterSubscribeLiveUpdates, uuid, jidBytes);
+}
+
+extern "C" JNIEXPORT jstring JNICALL
+Java_kt_sanatani_wapower_jni_NeonizeBridge_nativeNewsletterMarkViewed(
+    JNIEnv* env, jobject, jstring uuid, jbyteArray jidBytes, jbyteArray serverIdsByteArray
+) {
+    return callIdTwoBufStr(env, g_api.NewsletterMarkViewed, uuid, jidBytes, serverIdsByteArray);
+}
+
+extern "C" JNIEXPORT jstring JNICALL
+Java_kt_sanatani_wapower_jni_NeonizeBridge_nativeNewsletterSendReaction(
+    JNIEnv* env, jobject, jstring uuid, jbyteArray jidBytes, jint serverId, jstring reaction, jstring msgId
+) {
+    if (!ensureApiLoaded() || !g_api.NewsletterSendReaction) return utf8ToJString(env, "symbol unavailable");
+    std::string id = jstringToStdString(env, uuid);
+    std::vector<uint8_t> jid = jbyteArrayToVec(env, jidBytes);
+    std::string rx = jstringToStdString(env, reaction);
+    std::string mid = jstringToStdString(env, msgId);
+    return consumeCString(
+        env,
+        g_api.NewsletterSendReaction(
+            id.c_str(),
+            jid.empty() ? nullptr : jid.data(),
+            static_cast<int>(jid.size()),
+            static_cast<int>(serverId),
+            rx.c_str(),
+            mid.c_str()
+        )
+    );
+}
+
+extern "C" JNIEXPORT jbyteArray JNICALL
+Java_kt_sanatani_wapower_jni_NeonizeBridge_nativeUploadNewsletter(
+    JNIEnv* env, jobject, jstring uuid, jbyteArray dataBytes, jint appInfo
+) {
+    if (!ensureApiLoaded() || !g_api.UploadNewsletter) return nullptr;
+    std::string id = jstringToStdString(env, uuid);
+    std::vector<uint8_t> data = jbyteArrayToVec(env, dataBytes);
+    return consumeBytesReturn(
+        env,
+        g_api.UploadNewsletter(id.c_str(), data.empty() ? nullptr : data.data(), static_cast<int>(data.size()), static_cast<int>(appInfo))
+    );
+}
+
+extern "C" JNIEXPORT jstring JNICALL
+Java_kt_sanatani_wapower_jni_NeonizeBridge_nativeRejectCall(
+    JNIEnv* env, jobject, jstring uuid, jbyteArray jidBytes, jstring callId
+) {
+    return callIdBufCStrStr(env, g_api.RejectCall, uuid, jidBytes, callId);
 }

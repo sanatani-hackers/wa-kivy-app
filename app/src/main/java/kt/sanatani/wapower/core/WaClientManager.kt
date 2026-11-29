@@ -410,6 +410,32 @@ object WaClientManager {
         }
     }
 
+    fun setBlueTickAfterReply(chatJid: String, enabled: Boolean) {
+        val clean = kt.sanatani.wapower.db.normalizeJid(chatJid)
+        scope.launch { powerStore?.setBlueTickAfterReply(clean, enabled) }
+    }
+
+    fun setChatGhostReadAlways(chatJid: String, enabled: Boolean) {
+        val clean = kt.sanatani.wapower.db.normalizeJid(chatJid)
+        scope.launch { powerStore?.setChatGhostReadAlways(clean, enabled) }
+    }
+
+    fun setFreezeLastSeen(enabled: Boolean) {
+        scope.launch { powerStore?.setFreezeLastSeen(enabled) }
+    }
+
+    fun setLivePresenceToasts(enabled: Boolean) {
+        scope.launch { powerStore?.setLivePresenceToasts(enabled) }
+    }
+
+    fun setFakeRejectMode(jid: String, mode: String) {
+        val clean = kt.sanatani.wapower.db.normalizeJid(jid)
+        scope.launch {
+            powerStore?.setFakeRejectSilent(clean, mode == "silent")
+            powerStore?.setFakeRejectBusy(clean, mode == "busy")
+        }
+    }
+
     suspend fun testAiPrompt(prompt: String): Result<String> = withContext(Dispatchers.IO) {
         aiAssistant.ask("_tools_probe", prompt, _powerState.value.ai, recordHistory = false)
     }
