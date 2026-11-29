@@ -31,6 +31,7 @@ import kt.sanatani.wapower.features.AutoResponderFeature
 import kt.sanatani.wapower.features.CommandRouter
 import kt.sanatani.wapower.features.ParsedCommand
 import kt.sanatani.wapower.features.PowerToolsState
+import kt.sanatani.wapower.features.ReminderFeature
 import kt.sanatani.wapower.jni.NeonizeBridge
 import kt.sanatani.wapower.proto.NeonizeProtos
 import kt.sanatani.wapower.proto.waE2E.WAWebProtobufsE2E.AudioMessage
@@ -60,6 +61,7 @@ class WaRepository(
     private val powerState: StateFlow<PowerToolsState> = MutableStateFlow(PowerToolsState()),
     val aiAssistant: AiAssistantFeature = AiAssistantFeature(),
     private val callControllerProvider: () -> CallController? = { null },
+    private val onToggleAiChat: (String, Boolean) -> Unit = { _, _ -> },
     private val onLog: (String) -> Unit,
 ) : DefaultLifecycleObserver {
 
@@ -70,6 +72,12 @@ class WaRepository(
     val ghostPolicy = GhostPolicy(appContext)
     val antiDeleteHandler = AntiDeleteHandler(appContext, db, onLog)
     val antiViewOnceHandler = AntiViewOnceHandler(appContext, sessionUuid, onLog)
+    val reminderFeature = ReminderFeature(
+        context = appContext,
+        scope = scope,
+        onDueSendMessage = { jid, text -> sendTextMessage(jid, text) },
+        onLog = onLog,
+    )
     private val autoResponder = AutoResponderFeature()
     private val processedCmdIds = ConcurrentHashMap.newKeySet<String>()
     private val sentBotReplyTexts = ConcurrentHashMap.newKeySet<String>()
@@ -966,7 +974,8 @@ class WaRepository(
                 }
             }
 
-            if (!fromMe && pState.ai.enabled && pState.ai.autoReplyDms && !chatId.endsWith("@g.us")) {
+            val perChatAi = chatId in pState.ai.autoReplyChats
+            if (!fromMe && pState.ai.enabled && (perChatAi || (pState.ai.autoReplyDms && !chatId.endsWith("@g.us")))) {
                 aiAssistant.ask(chatId, text, pState.ai, recordHistory = true)
                     .onSuccess { aiText -> sendBotReply(chatId, aiText, msgId) }
                     .onFailure { err -> onLog("AI DM error ($chatId): ${err.message}") }
@@ -984,18 +993,32 @@ class WaRepository(
         chatId: String,
         cmd: ParsedCommand,
         pState: PowerToolsState,
-    ): String? = when (cmd) {
+    ): String? {
+        return when (cmd) {
         ParsedCommand.Ping -> "Pong! WA power native engine online (${syncState.value.name})"
         ParsedCommand.Stats -> {
             val active = callControllerProvider()?.deckState?.value?.activeCalls?.size ?: 0
             "WA power stats: sync=${syncState.value.name} | activeCalls=$active | antiDel=${antiDeleteHandler.interceptedCount.value} | viewOnce=${antiViewOnceHandler.savedCount.value}"
         }
         ParsedCommand.Help ->
-            "WA power commands:\n!ping | !stats | !echo <text>\n!ai <prompt> | !ai reset\n!yt <song/url> | !call <pause|resume|stop|skip|hangup>"
+            "WA power commands:\n!ping | !stats | !echo <text> | !remind <10s|5m|1h> <task>\n!ai <prompt> | !ai reset | !ai on/off\n!yt <song|dial num song|vcall num song|playcall song>\n!call <dial num|pause|resume|stop|skip|hangup>"
         is ParsedCommand.Echo -> cmd.text
+        is ParsedCommand.Remind -> {
+            val sec = ReminderFeature.parseDurationSec(cmd.durationToken)
+            if (sec == null) {
+                "Invalid duration '${cmd.durationToken}'. Use e.g. 30s, 5m, 1h."
+            } else {
+                reminderFeature.schedule(chatId, sec, cmd.task)
+                "Reminder set for ${cmd.durationToken}: ${cmd.task}"
+            }
+        }
         ParsedCommand.AiReset -> {
             aiAssistant.clearMemory(chatId)
             "AI memory cleared for this chat."
+        }
+        is ParsedCommand.AiChatToggle -> {
+            onToggleAiChat(chatId, cmd.enabled)
+            "AI auto-reply ${if (cmd.enabled) "enabled" else "disabled"} for this chat."
         }
         is ParsedCommand.AiAsk -> {
             if (!pState.ai.enabled && pState.ai.apiKey.isBlank()) {
@@ -1004,6 +1027,12 @@ class WaRepository(
                 aiAssistant.ask(chatId, cmd.prompt, pState.ai, recordHistory = true)
                     .getOrElse { err -> "AI error: ${err.message}" }
             }
+        }
+        is ParsedCommand.YtDial -> {
+            val cc = callControllerProvider() ?: return "Call engine unavailable."
+            val target = if (cmd.target.equals("here", true) || cmd.target.equals("me", true)) chatId else cmd.target
+            cc.placeCall(target, isVideo = cmd.isVideo, autoPlayQuery = cmd.query, autoPlayVideo = cmd.isVideo)
+            "Dialing $target with live YT ${if (cmd.isVideo) "video" else "audio"}: ${cmd.query}"
         }
         is ParsedCommand.YtAction -> {
             val cc = callControllerProvider() ?: return "No active call for !yt stream."
@@ -1017,21 +1046,28 @@ class WaRepository(
             }
         }
         is ParsedCommand.CallAction -> {
-            val cc = callControllerProvider() ?: return "No active call."
-            val cid = cc.deckState.value.selectedCallId
-                ?: cc.deckState.value.activeCalls.firstOrNull()?.callId
-            if (cid.isNullOrBlank()) {
-                "No active call."
+            val cc = callControllerProvider() ?: return@executeCommand "No active call."
+            if (cmd.action == "dial" && cmd.arg.isNotBlank()) {
+                val target = if (cmd.arg.equals("here", true) || cmd.arg.equals("me", true)) chatId else cmd.arg
+                cc.placeCall(target, isVideo = false)
+                "Calling $target..."
             } else {
-                when (cmd.action.lowercase()) {
-                    "pause" -> { cc.pauseAudio(cid); "Call audio paused." }
-                    "resume" -> { cc.resumeAudio(cid); "Call audio resumed." }
-                    "stop" -> { cc.stopMedia(cid); "Call media stopped." }
-                    "skip" -> { cc.skipNext(cid); "Skipped to next track." }
-                    "hangup", "end" -> { cc.hangupCall(cid); "Hanging up call." }
-                    else -> "Unknown !call action '${cmd.action}'."
+                val cid = cc.deckState.value.selectedCallId
+                    ?: cc.deckState.value.activeCalls.firstOrNull()?.callId
+                if (cid.isNullOrBlank()) {
+                    "No active call."
+                } else {
+                    when (cmd.action.lowercase()) {
+                        "pause" -> { cc.pauseAudio(cid); "Call audio paused." }
+                        "resume" -> { cc.resumeAudio(cid); "Call audio resumed." }
+                        "stop" -> { cc.stopMedia(cid); "Call media stopped." }
+                        "skip" -> { cc.skipNext(cid); "Skipped to next track." }
+                        "hangup", "end" -> { cc.hangupCall(cid); "Hanging up call." }
+                        else -> "Unknown !call action '${cmd.action}'."
+                    }
                 }
             }
+        }
         }
     }
 

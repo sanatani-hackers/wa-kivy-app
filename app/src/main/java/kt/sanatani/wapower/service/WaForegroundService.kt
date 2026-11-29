@@ -15,6 +15,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.launch
 import kt.sanatani.wapower.MainActivity
 import kt.sanatani.wapower.R
@@ -34,19 +35,32 @@ class WaForegroundService : Service() {
         startForeground(NOTIFICATION_ID, buildNotification("Initializing WA power..."))
 
         serviceScope.launch {
-            WaClientManager.state.collect { state ->
+            combine(
+                WaClientManager.state,
+                WaClientManager.callController.deckState,
+            ) { state, deck -> state to deck }.collect { (state, deck) ->
                 val ghostSuffix = if (state.ghostConfig.ghostPresence || state.ghostConfig.ghostRead) {
                     " • Ghost"
                 } else {
                     ""
                 }
+                val activeCall = deck.activeCalls.firstOrNull()
+                val ramMb = (Runtime.getRuntime().totalMemory() - Runtime.getRuntime().freeMemory()) / (1024L * 1024L)
                 val text = when {
+                    activeCall != null -> {
+                        val peer = activeCall.peerDisplay.ifBlank { "Call" }
+                        if (activeCall.nowPlaying.isNotBlank()) {
+                            "♪ Call • $peer • ${activeCall.nowPlaying}"
+                        } else {
+                            "Call • $peer (${activeCall.phase}) • ${ramMb}MB"
+                        }
+                    }
                     state.phase == ConnectionPhase.STOPPED -> "Engine idle"
                     state.phase == ConnectionPhase.AWAITING_PAIRING -> "Waiting for pairing..."
                     state.phase == ConnectionPhase.LOGGED_OUT -> "Logged out"
                     state.phase == ConnectionPhase.ERROR -> "Error: ${state.lastError ?: "connection issue"}"
                     state.syncState == SyncState.READY ->
-                        "Ready (${state.pushName ?: state.selfJid ?: "WA power"})$ghostSuffix"
+                        "Ready (${state.pushName ?: state.selfJid ?: "WA power"})$ghostSuffix • ${ramMb}MB"
                     state.syncState == SyncState.SYNCING_OFFLINE ->
                         "Syncing offline messages...$ghostSuffix"
                     state.phase == ConnectionPhase.CONNECTED ->

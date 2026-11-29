@@ -56,6 +56,9 @@ data class ActiveCallInfo(
     val phase: String,
     val audioState: String = "idle",
     val nowPlaying: String = "",
+    val recordingAudio: Boolean = false,
+    val recordingVideo: Boolean = false,
+    val videoActive: Boolean = false,
     val startedAtSec: Long = System.currentTimeMillis() / 1000L,
 )
 
@@ -83,6 +86,7 @@ class CallController(
     context: Context,
     private val sessionUuid: String,
     private val db: WaDatabase,
+    private val awaitSyncReady: suspend () -> Boolean = { true },
     private val getCallGuardConfig: () -> CallGuardConfig = { CallGuardConfig() },
     private val onSendAutoReply: suspend (String, String) -> Unit = { _, _ -> },
     private val onLog: (String) -> Unit,
@@ -206,6 +210,7 @@ class CallController(
             return
         }
         scope.launch {
+            awaitSyncReady()
             val raw = NeonizeBridge.callPlace(sessionUuid, tgt, isVideo)
             val obj = runCatching { JSONObject(raw) }.getOrNull()
             if (obj?.optBoolean("ok") == true) {
@@ -299,6 +304,74 @@ class CallController(
             NeonizeBridge.callStopAudio(sessionUuid, callId)
             NeonizeBridge.callStopVideoStream(sessionUuid, callId)
             updateCall(callId) { it.copy(audioState = "idle", nowPlaying = "") }
+        }
+    }
+
+    fun toggleRecordAudio(callId: String) {
+        val current = _deckState.value.activeCalls.firstOrNull { it.callId == callId } ?: return
+        scope.launch {
+            if (current.recordingAudio) {
+                NeonizeBridge.callRecordAudio(sessionUuid, callId, "")
+                updateCall(callId) { it.copy(recordingAudio = false) }
+                _deckState.update { it.copy(statusNote = "Audio recording stopped") }
+            } else {
+                val dir = File(appContext.filesDir, "call_recordings").apply { mkdirs() }
+                val outPath = File(dir, "rec_${callId.take(8)}_${System.currentTimeMillis() / 1000L}.wav").absolutePath
+                val obj = runCatching { JSONObject(NeonizeBridge.callRecordAudio(sessionUuid, callId, outPath)) }.getOrNull()
+                if (obj?.optBoolean("ok") == true) {
+                    updateCall(callId) { it.copy(recordingAudio = true) }
+                    _deckState.update { it.copy(statusNote = "Recording audio -> ${File(outPath).name}") }
+                } else {
+                    _deckState.update { it.copy(statusNote = obj?.optString("error", "Record audio failed") ?: "Record audio failed") }
+                }
+            }
+        }
+    }
+
+    fun toggleRecordVideo(callId: String) {
+        val current = _deckState.value.activeCalls.firstOrNull { it.callId == callId } ?: return
+        scope.launch {
+            if (current.recordingVideo) {
+                NeonizeBridge.callRecordVideo(sessionUuid, callId, "")
+                updateCall(callId) { it.copy(recordingVideo = false) }
+                _deckState.update { it.copy(statusNote = "Video recording stopped") }
+            } else {
+                val dir = File(appContext.filesDir, "call_recordings").apply { mkdirs() }
+                val outPath = File(dir, "vrec_${callId.take(8)}_${System.currentTimeMillis() / 1000L}.h264").absolutePath
+                val obj = runCatching { JSONObject(NeonizeBridge.callRecordVideo(sessionUuid, callId, outPath)) }.getOrNull()
+                if (obj?.optBoolean("ok") == true) {
+                    updateCall(callId) { it.copy(recordingVideo = true) }
+                    _deckState.update { it.copy(statusNote = "Recording video -> ${File(outPath).name}") }
+                } else {
+                    _deckState.update { it.copy(statusNote = obj?.optString("error", "Record video failed") ?: "Record video failed") }
+                }
+            }
+        }
+    }
+
+    fun sendCallReaction(callId: String, emoji: String) {
+        scope.launch {
+            val obj = runCatching { JSONObject(NeonizeBridge.callSendReaction(sessionUuid, callId, emoji)) }.getOrNull()
+            if (obj?.optBoolean("ok") == true) {
+                _deckState.update { it.copy(statusNote = "Sent reaction $emoji") }
+            }
+        }
+    }
+
+    fun toggleVideoInCall(callId: String) {
+        val current = _deckState.value.activeCalls.firstOrNull { it.callId == callId } ?: return
+        scope.launch {
+            val raw = if (current.videoActive) {
+                NeonizeBridge.callStopVideo(sessionUuid, callId)
+            } else {
+                NeonizeBridge.callStartVideo(sessionUuid, callId)
+            }
+            val obj = runCatching { JSONObject(raw) }.getOrNull()
+            if (obj?.optBoolean("ok") == true) {
+                updateCall(callId) { it.copy(videoActive = !current.videoActive) }
+            } else {
+                _deckState.update { it.copy(statusNote = obj?.optString("error", "Video toggle failed") ?: "Video toggle failed") }
+            }
         }
     }
 

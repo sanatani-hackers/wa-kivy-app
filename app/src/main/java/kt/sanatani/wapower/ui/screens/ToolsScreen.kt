@@ -72,6 +72,8 @@ import kt.sanatani.wapower.features.AutoResponderConfig
 import kt.sanatani.wapower.features.CallGuardConfig
 import kt.sanatani.wapower.features.CallGuardMode
 import kt.sanatani.wapower.features.PowerToolsState
+import kt.sanatani.wapower.features.ReminderItem
+import kt.sanatani.wapower.ui.components.formatShortTime
 import kt.sanatani.wapower.ui.theme.WaColors
 import kt.sanatani.wapower.ui.theme.WaShapes
 
@@ -80,6 +82,8 @@ fun ToolsScreen(
     powerState: PowerToolsState,
     antiDeleteCount: Int,
     antiViewOnceCount: Int,
+    reminders: List<ReminderItem> = emptyList(),
+    onCancelReminder: (String) -> Unit = {},
     onUpdateAnti: ((AntiFeaturesConfig) -> AntiFeaturesConfig) -> Unit,
     onUpdateAi: ((AiConfig) -> AiConfig) -> Unit,
     onUpdateCallGuard: ((CallGuardConfig) -> CallGuardConfig) -> Unit,
@@ -537,23 +541,48 @@ fun ToolsScreen(
                     label = "Reply message",
                     placeholder = "Hey! Let me check and get back.",
                 )
-                OutlinedButton(
-                    onClick = {
-                        val k = kwInput.trim()
-                        val r = repInput.trim()
-                        if (k.isNotEmpty() && r.isNotEmpty()) {
-                            onUpdateResponder { cur ->
-                                cur.copy(rules = cur.rules.filterNot { it.keyword.equals(k, true) } + AutoReplyRule(k, r))
-                            }
-                            kwInput = ""
-                            repInput = ""
-                        }
-                    },
+                Row(
                     modifier = Modifier.fillMaxWidth(),
-                    border = BorderStroke(WaShapes.BorderWidth, WaColors.CardBorder),
-                    shape = RoundedCornerShape(WaShapes.ButtonRadius),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
-                    Text("Add keyword rule", color = WaColors.TextPrimary)
+                    OutlinedButton(
+                        onClick = {
+                            val k = kwInput.trim()
+                            val r = repInput.trim()
+                            if (k.isNotEmpty() && r.isNotEmpty()) {
+                                onUpdateResponder { cur ->
+                                    cur.copy(rules = cur.rules.filterNot { it.keyword.equals(k, true) } + AutoReplyRule(k, r))
+                                }
+                                kwInput = ""
+                                repInput = ""
+                            }
+                        },
+                        modifier = Modifier.weight(1f),
+                        border = BorderStroke(WaShapes.BorderWidth, WaColors.CardBorder),
+                        shape = RoundedCornerShape(WaShapes.ButtonRadius),
+                    ) {
+                        Text("Add rule", color = WaColors.TextPrimary)
+                    }
+                    OutlinedButton(
+                        onClick = {
+                            val defaults = listOf(
+                                AutoReplyRule("hi", "Hey! How can I help?", exact = true),
+                                AutoReplyRule("hello", "Hello! I'll reply shortly.", exact = true),
+                                AutoReplyRule("namaste", "Namaste! Kaise madad kar sakta hoon?", exact = true),
+                                AutoReplyRule("salam", "Walaikum Assalam!", exact = true),
+                            )
+                            onUpdateResponder { cur ->
+                                val existingKws = cur.rules.map { it.keyword.lowercase() }.toSet()
+                                val merged = cur.rules + defaults.filter { it.keyword !in existingKws }
+                                cur.copy(rules = merged)
+                            }
+                        },
+                        modifier = Modifier.weight(1f),
+                        border = BorderStroke(WaShapes.BorderWidth, WaColors.CardBorder),
+                        shape = RoundedCornerShape(WaShapes.ButtonRadius),
+                    ) {
+                        Text("+Greetings", color = WaColors.Primary)
+                    }
                 }
 
                 for (rule in powerState.responder.rules) {
@@ -627,6 +656,42 @@ fun ToolsScreen(
                 }
                 if (backupNote.isNotBlank()) {
                     Text(backupNote, style = MaterialTheme.typography.labelMedium, color = WaColors.PrimaryLight)
+                }
+            }
+        }
+
+        // 6. Active Reminders (!remind <10s|5m|1h> <task>)
+        item(key = "tools_reminders") {
+            ToolsCard(title = "Scheduled reminders (!remind)", icon = Icons.Rounded.AutoAwesome) {
+                if (reminders.isEmpty()) {
+                    Text(
+                        text = "Send '!remind 10m Check build' in any chat to schedule an alert.",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = WaColors.TextMuted,
+                    )
+                } else {
+                    for (rem in reminders) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .background(WaColors.Surface, RoundedCornerShape(WaShapes.InputRadius))
+                                .padding(horizontal = 12.dp, vertical = 8.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                        ) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(rem.task, style = MaterialTheme.typography.bodyLarge, color = WaColors.TextPrimary)
+                                Text(
+                                    text = "Due ${formatShortTime(rem.triggerAtSec)}",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = WaColors.Primary,
+                                )
+                            }
+                            IconButton(onClick = { onCancelReminder(rem.id) }) {
+                                Icon(Icons.Rounded.Close, contentDescription = "Cancel", tint = WaColors.TextMuted, modifier = Modifier.size(18.dp))
+                            }
+                        }
+                    }
                 }
             }
         }

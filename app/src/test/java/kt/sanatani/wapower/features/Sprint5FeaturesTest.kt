@@ -101,9 +101,26 @@ class Sprint5FeaturesTest {
         assertTrue(CommandRouter.parseCommand("  !STATS ") is ParsedCommand.Stats)
         assertEquals(ParsedCommand.Echo("hello world"), CommandRouter.parseCommand("!echo hello world"))
         assertTrue(CommandRouter.parseCommand("!ai reset") is ParsedCommand.AiReset)
+        assertEquals(ParsedCommand.AiChatToggle(true), CommandRouter.parseCommand("!ai on"))
+        assertEquals(ParsedCommand.AiChatToggle(false), CommandRouter.parseCommand("!ai off"))
         assertEquals(ParsedCommand.AiAsk("explain quicksort"), CommandRouter.parseCommand("!ai explain quicksort"))
+        assertEquals(ParsedCommand.Remind("15m", "check server"), CommandRouter.parseCommand("!remind 15m check server"))
         assertEquals(ParsedCommand.YtAction("kesariya"), CommandRouter.parseCommand("!yt kesariya"))
+        assertEquals(ParsedCommand.YtDial("91999", "tum hi ho", false), CommandRouter.parseCommand("!yt dial 91999 tum hi ho"))
+        assertEquals(ParsedCommand.YtDial("91999", "lofi", true), CommandRouter.parseCommand("!yt vcall 91999 lofi"))
+        assertEquals(ParsedCommand.YtDial("here", "lofi", false), CommandRouter.parseCommand("!yt playcall lofi"))
         assertEquals(ParsedCommand.CallAction("pause"), CommandRouter.parseCommand("!call pause"))
+        assertEquals(ParsedCommand.CallAction("dial", "91999"), CommandRouter.parseCommand("!call dial 91999"))
         assertNull(CommandRouter.parseCommand("normal message"))
+    }
+
+    @Test
+    fun reminderFeature_parsesDurationsAccurately() {
+        assertEquals(30L, ReminderFeature.parseDurationSec("30s"))
+        assertEquals(300L, ReminderFeature.parseDurationSec("5m"))
+        assertEquals(7200L, ReminderFeature.parseDurationSec("2H"))
+        assertEquals(86400L, ReminderFeature.parseDurationSec("1d"))
+        assertNull(ReminderFeature.parseDurationSec("0m"))
+        assertNull(ReminderFeature.parseDurationSec("abc"))
     }
 }

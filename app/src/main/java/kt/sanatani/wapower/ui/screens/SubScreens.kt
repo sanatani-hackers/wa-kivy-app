@@ -3,6 +3,8 @@ package kt.sanatani.wapower.ui.screens
 import android.content.Intent
 import android.net.Uri
 import android.provider.Settings
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
@@ -59,11 +61,24 @@ fun SettingsScreen(
     onOpenConnectionView: () -> Unit,
     onLogoutReset: () -> Unit,
     onCheckUpdates: suspend () -> String = { "Installed: v${BuildConfig.VERSION_NAME}" },
+    onExportLogs: suspend (Uri) -> Result<String> = { Result.failure(IllegalStateException("Unavailable")) },
+    onClearMediaCache: suspend () -> Result<String> = { Result.success("Cleared") },
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     var otaStatus by remember { mutableStateOf("") }
     var otaBusy by remember { mutableStateOf(false) }
+    var maintNote by remember { mutableStateOf("") }
+
+    val exportLogLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.CreateDocument("text/plain")
+    ) { uri ->
+        if (uri != null) {
+            scope.launch {
+                maintNote = onExportLogs(uri).getOrElse { "Export failed: ${it.message}" }
+            }
+        }
+    }
 
     Column(
         modifier = Modifier
@@ -277,9 +292,37 @@ fun SettingsScreen(
                     modifier = Modifier
                         .fillMaxWidth()
                         .padding(16.dp),
-                    verticalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
                     Text("Recent diagnostics", style = MaterialTheme.typography.titleMedium, color = WaColors.TextPrimary)
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    ) {
+                        OutlinedButton(
+                            onClick = { exportLogLauncher.launch("wa-power-logs.txt") },
+                            modifier = Modifier.weight(1f),
+                            border = BorderStroke(WaShapes.BorderWidth, WaColors.CardBorder),
+                            shape = RoundedCornerShape(WaShapes.ButtonRadius),
+                        ) {
+                            Text("Export logs", color = WaColors.TextPrimary)
+                        }
+                        OutlinedButton(
+                            onClick = {
+                                scope.launch {
+                                    maintNote = onClearMediaCache().getOrElse { "Clear failed: ${it.message}" }
+                                }
+                            },
+                            modifier = Modifier.weight(1f),
+                            border = BorderStroke(WaShapes.BorderWidth, WaColors.CardBorder),
+                            shape = RoundedCornerShape(WaShapes.ButtonRadius),
+                        ) {
+                            Text("Clear cache", color = WaColors.TextSecondary)
+                        }
+                    }
+                    if (maintNote.isNotBlank()) {
+                        Text(maintNote, style = MaterialTheme.typography.labelMedium, color = WaColors.PrimaryLight)
+                    }
                     HorizontalDivider(color = WaColors.Divider)
                     state.logs.takeLast(12).reversed().forEach { line ->
                         Text(line, style = MaterialTheme.typography.labelMedium, color = WaColors.TextSecondary)

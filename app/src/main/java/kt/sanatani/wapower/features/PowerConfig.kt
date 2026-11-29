@@ -44,6 +44,7 @@ data class AiConfig(
     val apiKey: String = "",
     val model: String = "llama-3.3-70b-versatile",
     val systemPrompt: String = DEFAULT_AI_PERSONA,
+    val autoReplyChats: Set<String> = emptySet(),
 ) {
     companion object {
         const val DEFAULT_AI_PERSONA =
@@ -103,6 +104,7 @@ class PowerSettingsStore(context: Context) {
                 apiKey = prefs[K_AI_API_KEY] ?: "",
                 model = prefs[K_AI_MODEL] ?: "llama-3.3-70b-versatile",
                 systemPrompt = prefs[K_AI_PERSONA] ?: AiConfig.DEFAULT_AI_PERSONA,
+                autoReplyChats = decodeStringList(prefs[K_AI_CHATS_JSON]).toSet(),
             ),
             callGuard = CallGuardConfig(
                 voiceMode = runCatching {
@@ -152,6 +154,7 @@ class PowerSettingsStore(context: Context) {
                 apiKey = prefs[K_AI_API_KEY] ?: "",
                 model = prefs[K_AI_MODEL] ?: "llama-3.3-70b-versatile",
                 systemPrompt = prefs[K_AI_PERSONA] ?: AiConfig.DEFAULT_AI_PERSONA,
+                autoReplyChats = decodeStringList(prefs[K_AI_CHATS_JSON]).toSet(),
             )
             val next = transform(cur)
             prefs[K_AI_ENABLED] = next.enabled
@@ -162,6 +165,7 @@ class PowerSettingsStore(context: Context) {
             prefs[K_AI_API_KEY] = next.apiKey.trim()
             prefs[K_AI_MODEL] = next.model.trim()
             prefs[K_AI_PERSONA] = next.systemPrompt
+            prefs[K_AI_CHATS_JSON] = encodeStringList(next.autoReplyChats.toList())
         }
     }
 
@@ -220,6 +224,7 @@ class PowerSettingsStore(context: Context) {
         private val K_AI_API_KEY = stringPreferencesKey("ai_api_key")
         private val K_AI_MODEL = stringPreferencesKey("ai_model")
         private val K_AI_PERSONA = stringPreferencesKey("ai_persona")
+        private val K_AI_CHATS_JSON = stringPreferencesKey("ai_chats_json")
 
         private val K_CG_VOICE_MODE = stringPreferencesKey("cg_voice_mode")
         private val K_CG_VIDEO_MODE = stringPreferencesKey("cg_video_mode")

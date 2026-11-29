@@ -118,6 +118,12 @@ object WaClientManager {
                     powerState = _powerState,
                     aiAssistant = aiAssistant,
                     callControllerProvider = { _callController },
+                    onToggleAiChat = { chatJid, enabled ->
+                        updateAi { cur ->
+                            val next = if (enabled) cur.autoReplyChats + chatJid else cur.autoReplyChats - chatJid
+                            cur.copy(autoReplyChats = next)
+                        }
+                    },
                     onLog = { msg -> appendLog(msg) },
                 )
             }
@@ -126,6 +132,7 @@ object WaClientManager {
                     context = appContext!!,
                     sessionUuid = SESSION_UUID,
                     db = _repository!!.db,
+                    awaitSyncReady = { _repository?.syncMachine?.awaitReady(6000L) ?: true },
                     getCallGuardConfig = { _powerState.value.callGuard },
                     onSendAutoReply = { jid, txt ->
                         _repository?.sendTextMessage(jid, txt)
@@ -389,6 +396,37 @@ object WaClientManager {
             }
         }.getOrElse { err ->
             "Installed: v$current (${err.message ?: "offline"})"
+        }
+    }
+
+    suspend fun exportDiagnosticsLog(destUri: Uri): Result<String> = withContext(Dispatchers.IO) {
+        runCatching {
+            val ctx = checkNotNull(appContext)
+            val lines = _state.value.logs
+            val text = if (lines.isEmpty()) "No diagnostics recorded.\n" else lines.joinToString("\n") + "\n"
+            ctx.contentResolver.openOutputStream(destUri)?.use { os ->
+                os.write(text.toByteArray(Charsets.UTF_8))
+            } ?: error("Cannot open destination URI")
+            "Exported ${lines.size} log lines"
+        }
+    }
+
+    suspend fun clearMediaCache(): Result<String> = withContext(Dispatchers.IO) {
+        runCatching {
+            val ctx = checkNotNull(appContext)
+            var freedBytes = 0L
+            for (sub in listOf("media_cache", "call_tracks", "call_recordings")) {
+                val dir = File(ctx.filesDir, sub)
+                if (dir.exists()) {
+                    dir.walkTopDown().filter { it.isFile }.forEach { f ->
+                        freedBytes += f.length()
+                        f.delete()
+                    }
+                }
+            }
+            val kb = freedBytes / 1024L
+            appendLog("Cleared local media cache (${kb}KB freed)")
+            "Cleared ${kb}KB cached media"
         }
     }
 

@@ -35,13 +35,17 @@ import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.automirrored.rounded.Reply
 import androidx.compose.material.icons.automirrored.rounded.Send
 import androidx.compose.material.icons.rounded.AttachFile
+import androidx.compose.material.icons.rounded.Call
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.Description
 import androidx.compose.material.icons.rounded.DoneAll
 import androidx.compose.material.icons.rounded.Download
+import androidx.compose.material.icons.rounded.MusicNote
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Stop
+import androidx.compose.material.icons.rounded.Videocam
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
@@ -115,6 +119,9 @@ fun ChatDetailScreen(
     onMarkReadAuto: () -> Unit,
     onSubscribePresence: () -> Unit,
     onTypingChanged: (Boolean) -> Unit,
+    onPlaceVoiceCall: () -> Unit = {},
+    onPlaceVideoCall: () -> Unit = {},
+    onQuickYtCall: (String) -> Unit = {},
 ) {
     val context = LocalContext.current
     val clipboard = LocalClipboardManager.current
@@ -124,6 +131,8 @@ fun ChatDetailScreen(
     var replyTo by remember { mutableStateOf<MessageEntity?>(null) }
     var selectedMsgForSheet by remember { mutableStateOf<MessageEntity?>(null) }
     var mediaViewerMsg by remember { mutableStateOf<MessageEntity?>(null) }
+    var showYtCallDialog by remember { mutableStateOf(false) }
+    var ytCallQuery by remember { mutableStateOf("") }
     var downloadingIds by remember { mutableStateOf<Set<String>>(emptySet()) }
     var uploadingMedia by remember { mutableStateOf(false) }
     var statusNotice by remember { mutableStateOf<String?>(null) }
@@ -213,6 +222,18 @@ fun ChatDetailScreen(
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
                         )
+                    }
+
+                    if (!chatJid.endsWith("@g.us")) {
+                        IconButton(onClick = onPlaceVoiceCall, modifier = Modifier.size(44.dp)) {
+                            Icon(Icons.Rounded.Call, contentDescription = "Voice call", tint = WaColors.Primary, modifier = Modifier.size(19.dp))
+                        }
+                        IconButton(onClick = onPlaceVideoCall, modifier = Modifier.size(44.dp)) {
+                            Icon(Icons.Rounded.Videocam, contentDescription = "Video call", tint = WaColors.TextSecondary, modifier = Modifier.size(19.dp))
+                        }
+                        IconButton(onClick = { showYtCallDialog = true }, modifier = Modifier.size(44.dp)) {
+                            Icon(Icons.Rounded.MusicNote, contentDescription = "YT call stream", tint = WaColors.PrimaryLight, modifier = Modifier.size(19.dp))
+                        }
                     }
 
                     if (ghostConfig.ghostRead && unreadCount > 0) {
@@ -496,6 +517,52 @@ fun ChatDetailScreen(
         MediaViewerDialog(
             msg = msg,
             onDismiss = { mediaViewerMsg = null },
+        )
+    }
+
+    if (showYtCallDialog) {
+        AlertDialog(
+            onDismissRequest = { showYtCallDialog = false },
+            containerColor = WaColors.SurfaceElevated,
+            titleContentColor = WaColors.TextPrimary,
+            textContentColor = WaColors.TextSecondary,
+            title = { Text("YouTube Call Stream") },
+            text = {
+                OutlinedTextField(
+                    value = ytCallQuery,
+                    onValueChange = { ytCallQuery = it },
+                    singleLine = true,
+                    placeholder = { Text("Song name or YouTube URL", color = WaColors.TextMuted) },
+                    shape = RoundedCornerShape(WaShapes.InputRadius),
+                    colors = OutlinedTextFieldDefaults.colors(
+                        focusedContainerColor = WaColors.InputBackground,
+                        unfocusedContainerColor = WaColors.InputBackground,
+                        focusedBorderColor = WaColors.Primary,
+                        unfocusedBorderColor = WaColors.InputBorder,
+                        focusedTextColor = WaColors.TextPrimary,
+                        unfocusedTextColor = WaColors.TextPrimary,
+                    ),
+                )
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        val q = ytCallQuery.trim()
+                        if (q.isNotEmpty()) {
+                            onQuickYtCall(q)
+                            ytCallQuery = ""
+                            showYtCallDialog = false
+                        }
+                    },
+                ) {
+                    Text("Call & Stream", color = WaColors.Primary)
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showYtCallDialog = false }) {
+                    Text("Cancel", color = WaColors.TextSecondary)
+                }
+            },
         )
     }
 }

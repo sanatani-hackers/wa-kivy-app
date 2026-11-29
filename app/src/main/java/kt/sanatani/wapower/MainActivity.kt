@@ -88,6 +88,7 @@ class MainActivity : ComponentActivity() {
                 val powerState by WaClientManager.powerState.collectAsStateWithLifecycle()
                 val antiDeleteCount by repo.antiDeleteHandler.interceptedCount.collectAsStateWithLifecycle()
                 val antiViewOnceCount by repo.antiViewOnceHandler.savedCount.collectAsStateWithLifecycle()
+                val reminders by repo.reminderFeature.reminders.collectAsStateWithLifecycle()
 
                 val scope = rememberCoroutineScope()
                 var currentTab by rememberSaveable { mutableStateOf(MainTab.CHATS) }
@@ -186,6 +187,21 @@ class MainActivity : ComponentActivity() {
                             onTypingChanged = { composing ->
                                 repo.sendTypingIfAllowed(jid, composing)
                             },
+                            onPlaceVoiceCall = {
+                                callController.placeCall(jid, isVideo = false)
+                                activeChatJid = null
+                                currentTab = MainTab.CALLS
+                            },
+                            onPlaceVideoCall = {
+                                callController.placeCall(jid, isVideo = true)
+                                activeChatJid = null
+                                currentTab = MainTab.CALLS
+                            },
+                            onQuickYtCall = { query ->
+                                callController.placeCall(jid, isVideo = false, autoPlayQuery = query, autoPlayVideo = false)
+                                activeChatJid = null
+                                currentTab = MainTab.CALLS
+                            },
                         )
                     }
 
@@ -262,12 +278,18 @@ class MainActivity : ComponentActivity() {
                                         onSetBufferProfile = { callController.setBufferProfile(it) },
                                         onSetVideoQuality = { callController.setVideoQuality(it) },
                                         onSetLoopTrack = { callController.setLoopTrack(it) },
+                                        onToggleRecordAudio = { cid -> callController.toggleRecordAudio(cid) },
+                                        onToggleRecordVideo = { cid -> callController.toggleRecordVideo(cid) },
+                                        onSendCallReaction = { cid, emoji -> callController.sendCallReaction(cid, emoji) },
+                                        onToggleVideoInCall = { cid -> callController.toggleVideoInCall(cid) },
                                     )
 
                                     MainTab.TOOLS -> ToolsScreen(
                                         powerState = powerState,
                                         antiDeleteCount = antiDeleteCount,
                                         antiViewOnceCount = antiViewOnceCount,
+                                        reminders = reminders,
+                                        onCancelReminder = { id -> repo.reminderFeature.cancel(id) },
                                         onUpdateAnti = { WaClientManager.updateAnti(it) },
                                         onUpdateAi = { WaClientManager.updateAi(it) },
                                         onUpdateCallGuard = { WaClientManager.updateCallGuard(it) },
@@ -288,6 +310,8 @@ class MainActivity : ComponentActivity() {
                                             WaClientManager.logoutAndReset()
                                         },
                                         onCheckUpdates = { WaClientManager.checkLatestRelease() },
+                                        onExportLogs = { uri -> WaClientManager.exportDiagnosticsLog(uri) },
+                                        onClearMediaCache = { WaClientManager.clearMediaCache() },
                                     )
                                 }
                             }

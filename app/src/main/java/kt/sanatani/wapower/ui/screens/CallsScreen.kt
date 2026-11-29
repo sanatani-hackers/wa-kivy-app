@@ -101,6 +101,10 @@ fun CallsScreen(
     onSetBufferProfile: (BufferProfile) -> Unit,
     onSetVideoQuality: (VideoQuality) -> Unit,
     onSetLoopTrack: (Boolean) -> Unit,
+    onToggleRecordAudio: (callId: String) -> Unit = {},
+    onToggleRecordVideo: (callId: String) -> Unit = {},
+    onSendCallReaction: (callId: String, emoji: String) -> Unit = { _, _ -> },
+    onToggleVideoInCall: (callId: String) -> Unit = {},
 ) {
     val context = LocalContext.current
     var dialTarget by rememberSaveable { mutableStateOf("") }
@@ -181,6 +185,10 @@ fun CallsScreen(
                 onResume = { onResumeAudio(call.callId) },
                 onStop = { onStopMedia(call.callId) },
                 onSkip = { onSkipNext(call.callId) },
+                onToggleRecAudio = { onToggleRecordAudio(call.callId) },
+                onToggleRecVideo = { onToggleRecordVideo(call.callId) },
+                onReact = { emoji -> onSendCallReaction(call.callId, emoji) },
+                onToggleVideo = { onToggleVideoInCall(call.callId) },
             )
         }
 
@@ -548,6 +556,10 @@ private fun ActiveCallCard(
     onResume: () -> Unit,
     onStop: () -> Unit,
     onSkip: () -> Unit,
+    onToggleRecAudio: () -> Unit,
+    onToggleRecVideo: () -> Unit,
+    onReact: (String) -> Unit,
+    onToggleVideo: () -> Unit,
 ) {
     Card(
         colors = CardDefaults.cardColors(containerColor = WaColors.SurfaceElevated),
@@ -654,6 +666,64 @@ private fun ActiveCallCard(
                         Icon(Icons.Rounded.CallEnd, contentDescription = null, modifier = Modifier.size(16.dp))
                         Spacer(Modifier.width(6.dp))
                         Text("Hang up")
+                    }
+                }
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    OutlinedButton(
+                        onClick = onToggleRecAudio,
+                        modifier = Modifier.height(40.dp),
+                        border = BorderStroke(1.dp, if (call.recordingAudio) WaColors.Danger else WaColors.CardBorder),
+                        shape = RoundedCornerShape(WaShapes.InputRadius),
+                    ) {
+                        Text(
+                            text = if (call.recordingAudio) "Stop Rec" else "Rec Audio",
+                            color = if (call.recordingAudio) WaColors.Danger else WaColors.TextSecondary,
+                        )
+                    }
+                    if (call.isVideo) {
+                        OutlinedButton(
+                            onClick = onToggleRecVideo,
+                            modifier = Modifier.height(40.dp),
+                            border = BorderStroke(1.dp, if (call.recordingVideo) WaColors.Danger else WaColors.CardBorder),
+                            shape = RoundedCornerShape(WaShapes.InputRadius),
+                        ) {
+                            Text(
+                                text = if (call.recordingVideo) "Stop VRec" else "Rec Video",
+                                color = if (call.recordingVideo) WaColors.Danger else WaColors.TextSecondary,
+                            )
+                        }
+                    }
+                    OutlinedButton(
+                        onClick = onToggleVideo,
+                        modifier = Modifier.height(40.dp),
+                        border = BorderStroke(1.dp, if (call.videoActive) WaColors.Primary else WaColors.CardBorder),
+                        shape = RoundedCornerShape(WaShapes.InputRadius),
+                    ) {
+                        Text(
+                            text = if (call.videoActive) "Cam Off" else "Cam On",
+                            color = if (call.videoActive) WaColors.Primary else WaColors.TextSecondary,
+                        )
+                    }
+                }
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    listOf("👍", "❤️", "😂", "🔥").forEach { emoji ->
+                        OutlinedButton(
+                            onClick = { onReact(emoji) },
+                            modifier = Modifier.weight(1f).height(40.dp),
+                            contentPadding = PaddingValues(0.dp),
+                            border = BorderStroke(1.dp, WaColors.CardBorder),
+                            shape = RoundedCornerShape(WaShapes.InputRadius),
+                        ) {
+                            Text(emoji)
+                        }
                     }
                 }
             }
