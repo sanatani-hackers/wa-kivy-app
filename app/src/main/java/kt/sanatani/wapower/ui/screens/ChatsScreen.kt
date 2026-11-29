@@ -15,31 +15,22 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.VolumeOff
 import androidx.compose.material.icons.automirrored.rounded.VolumeUp
 import androidx.compose.material.icons.rounded.Archive
-import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.DoneAll
 import androidx.compose.material.icons.rounded.PushPin
-import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Unarchive
 import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.FilterChip
-import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
-import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -52,7 +43,6 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
@@ -62,12 +52,13 @@ import androidx.compose.ui.unit.sp
 import kt.sanatani.wapower.core.SyncState
 import kt.sanatani.wapower.db.ChatListRow
 import kt.sanatani.wapower.ui.components.WaAvatar
+import kt.sanatani.wapower.ui.components.WaFilterChip
+import kt.sanatani.wapower.ui.components.WaPulseDot
+import kt.sanatani.wapower.ui.components.WaSearchBar
 import kt.sanatani.wapower.ui.components.WaTabHeader
 import kt.sanatani.wapower.ui.components.formatShortTime
-import kt.sanatani.wapower.ui.components.waTextFieldColors
 import kt.sanatani.wapower.ui.theme.WaColors
 import kt.sanatani.wapower.ui.theme.WaDimens
-import kt.sanatani.wapower.ui.theme.WaShapes
 
 enum class ChatFilter(val label: String) {
     ALL("All"),
@@ -127,47 +118,22 @@ fun ChatsScreen(
                 else -> "Syncing ${syncState.name.lowercase().replace('_', ' ')}"
             },
             trailing = {
-                Box(
-                    modifier = Modifier
-                        .size(8.dp)
-                        .clip(CircleShape)
-                        .background(if (syncState == SyncState.READY) WaColors.Primary else WaColors.Warning),
+                WaPulseDot(
+                    active = syncState != SyncState.STOPPED,
+                    activeColor = if (syncState == SyncState.READY) WaColors.Primary else WaColors.Warning,
                 )
             },
         )
 
         Spacer(Modifier.height(10.dp))
 
-        OutlinedTextField(
+        WaSearchBar(
             value = query,
             onValueChange = { query = it },
+            placeholder = "Search",
             modifier = Modifier
                 .fillMaxWidth()
                 .padding(horizontal = WaDimens.ScreenHorizontal),
-            singleLine = true,
-            placeholder = { Text("Search", color = WaColors.TextMuted) },
-            leadingIcon = {
-                Icon(
-                    Icons.Rounded.Search,
-                    contentDescription = null,
-                    tint = WaColors.TextSecondary,
-                    modifier = Modifier.size(18.dp),
-                )
-            },
-            trailingIcon = {
-                if (query.isNotEmpty()) {
-                    IconButton(onClick = { query = "" }) {
-                        Icon(
-                            Icons.Rounded.Close,
-                            contentDescription = "Clear",
-                            tint = WaColors.TextSecondary,
-                            modifier = Modifier.size(18.dp),
-                        )
-                    }
-                }
-            },
-            shape = RoundedCornerShape(WaShapes.InputRadius),
-            colors = waTextFieldColors(),
         )
 
         LazyRow(
@@ -175,29 +141,10 @@ fun ChatsScreen(
             horizontalArrangement = Arrangement.spacedBy(WaDimens.CompactGap),
         ) {
             items(ChatFilter.entries, key = { it.name }) { item ->
-                val selected = filter == item
-                FilterChip(
-                    selected = selected,
+                WaFilterChip(
+                    label = item.label,
+                    selected = filter == item,
                     onClick = { filter = item },
-                    label = {
-                        Text(
-                            text = item.label,
-                            style = MaterialTheme.typography.bodyMedium,
-                        )
-                    },
-                    shape = RoundedCornerShape(WaShapes.InputRadius),
-                    colors = FilterChipDefaults.filterChipColors(
-                        selectedContainerColor = WaColors.SurfaceElevated,
-                        selectedLabelColor = WaColors.Primary,
-                        containerColor = WaColors.Surface,
-                        labelColor = WaColors.TextSecondary,
-                    ),
-                    border = FilterChipDefaults.filterChipBorder(
-                        enabled = true,
-                        selected = selected,
-                        borderColor = WaColors.CardBorder,
-                        selectedBorderColor = WaColors.Primary.copy(alpha = 0.6f),
-                    ),
                 )
             }
         }
@@ -231,15 +178,17 @@ fun ChatsScreen(
                         }
                     }
 
-                    ChatListItemRow(
-                        row = row,
-                        onClick = { onOpenChat(row.chat.jid) },
-                        onLongClick = { sheetChat = row },
-                    )
-                    HorizontalDivider(
-                        color = WaColors.Divider,
-                        modifier = Modifier.padding(start = 76.dp),
-                    )
+                    Column(modifier = Modifier.animateItem()) {
+                        ChatListItemRow(
+                            row = row,
+                            onClick = { onOpenChat(row.chat.jid) },
+                            onLongClick = { sheetChat = row },
+                        )
+                        HorizontalDivider(
+                            color = WaColors.Divider,
+                            modifier = Modifier.padding(start = WaDimens.ListDividerIndent),
+                        )
+                    }
                 }
             }
         }
@@ -321,7 +270,7 @@ private fun ChatListItemRow(
                 onClick = onClick,
                 onLongClick = onLongClick,
             )
-            .padding(horizontal = 16.dp, vertical = 12.dp),
+            .padding(horizontal = WaDimens.ScreenHorizontal, vertical = WaDimens.ListRowVerticalPadding),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(12.dp),
     ) {
@@ -329,7 +278,7 @@ private fun ChatListItemRow(
             name = row.displayName,
             avatarPath = row.resolvedAvatar,
             isOnline = row.isOnline,
-            size = 48.dp,
+            size = WaDimens.ListAvatarSize,
         )
 
         Column(

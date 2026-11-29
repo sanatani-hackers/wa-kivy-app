@@ -70,13 +70,18 @@ object WaShapes {
 }
 
 object WaDimens {
+    val HeaderHeight = 68.dp
     val ScreenHorizontal = 16.dp
     val SectionGap = 14.dp
     val CardPadding = 16.dp
     val RowGap = 10.dp
     val CompactGap = 8.dp
-    val ButtonHeight = 46.dp
-    val CompactButtonHeight = 40.dp
+    val ButtonHeight = 44.dp
+    val CompactButtonHeight = 36.dp
+    val ChipHeight = 34.dp
+    val ListAvatarSize = 46.dp
+    val ListRowVerticalPadding = 11.dp
+    val ListDividerIndent = 74.dp
     val MinTouchTarget = 48.dp
 }
 

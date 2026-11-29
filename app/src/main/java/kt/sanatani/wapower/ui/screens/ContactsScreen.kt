@@ -1,6 +1,5 @@
 package kt.sanatani.wapower.ui.screens
 
-import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -13,34 +12,20 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Call
 import androidx.compose.material.icons.rounded.ChatBubbleOutline
-import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.PersonSearch
-import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Sync
 import androidx.compose.material.icons.rounded.Videocam
-import androidx.compose.material3.Button
-import androidx.compose.material3.ButtonDefaults
-import androidx.compose.material3.Card
-import androidx.compose.material3.CardDefaults
-import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.FilterChip
-import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -51,21 +36,22 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.launch
 import kt.sanatani.wapower.core.WhatsAppCheckResult
 import kt.sanatani.wapower.db.ContactEntity
+import kt.sanatani.wapower.ui.components.WaAnimatedSection
 import kt.sanatani.wapower.ui.components.WaAvatar
+import kt.sanatani.wapower.ui.components.WaFilterChip
 import kt.sanatani.wapower.ui.components.WaPrimaryButton
+import kt.sanatani.wapower.ui.components.WaSearchBar
 import kt.sanatani.wapower.ui.components.WaSecondaryButton
+import kt.sanatani.wapower.ui.components.WaSectionCard
 import kt.sanatani.wapower.ui.components.WaTabHeader
-import kt.sanatani.wapower.ui.components.waTextFieldColors
 import kt.sanatani.wapower.ui.theme.WaColors
 import kt.sanatani.wapower.ui.theme.WaDimens
-import kt.sanatani.wapower.ui.theme.WaShapes
 
 private enum class ContactFilter(val label: String) {
     ALL("All"),
@@ -134,40 +120,26 @@ fun ContactsScreen(
 
         Spacer(Modifier.height(10.dp))
 
-        if (showChecker) {
-            Card(
+        WaAnimatedSection(visible = showChecker) {
+            Box(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 16.dp, vertical = 4.dp),
-                colors = CardDefaults.cardColors(containerColor = WaColors.CardBackground),
-                border = BorderStroke(WaShapes.BorderWidth, WaColors.CardBorder),
-                shape = RoundedCornerShape(WaShapes.CardRadius),
+                    .padding(horizontal = WaDimens.ScreenHorizontal)
+                    .padding(bottom = 10.dp),
             ) {
-                Column(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(16.dp),
-                    verticalArrangement = Arrangement.spacedBy(10.dp),
-                ) {
-                    Text(
-                        text = "Verify WhatsApp number",
-                        style = MaterialTheme.typography.titleMedium,
-                        color = WaColors.TextPrimary,
-                    )
+                WaSectionCard(title = "Verify WhatsApp number", icon = Icons.Rounded.PersonSearch) {
                     Row(
                         modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        horizontalArrangement = Arrangement.spacedBy(WaDimens.CompactGap),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
-                        OutlinedTextField(
+                        WaSearchBar(
                             value = checkPhone,
                             onValueChange = { checkPhone = it },
-                            modifier = Modifier.weight(1f),
-                            singleLine = true,
-                            placeholder = { Text("919876543210", color = WaColors.TextMuted) },
+                            placeholder = "919876543210",
+                            leadingIcon = null,
                             keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Phone),
-                            shape = RoundedCornerShape(WaShapes.InputRadius),
-                            colors = waTextFieldColors(),
+                            modifier = Modifier.weight(1f),
                         )
                         WaPrimaryButton(
                             text = "Check",
@@ -193,18 +165,20 @@ fun ContactsScreen(
                             ) {
                                 Text(
                                     text = "Registered: ${res.jid}",
-                                    style = MaterialTheme.typography.labelMedium,
+                                    style = MaterialTheme.typography.bodyMedium,
                                     color = WaColors.Primary,
                                     modifier = Modifier.weight(1f),
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
                                 )
-                                Row {
-                                    IconButton(onClick = { onOpenChat(res.jid) }) {
+                                Row(horizontalArrangement = Arrangement.spacedBy(2.dp)) {
+                                    IconButton(onClick = { onOpenChat(res.jid) }, modifier = Modifier.size(36.dp)) {
                                         Icon(Icons.Rounded.ChatBubbleOutline, contentDescription = "Chat", tint = WaColors.Primary, modifier = Modifier.size(18.dp))
                                     }
-                                    IconButton(onClick = { onPlaceCall(res.jid, false) }) {
+                                    IconButton(onClick = { onPlaceCall(res.jid, false) }, modifier = Modifier.size(36.dp)) {
                                         Icon(Icons.Rounded.Call, contentDescription = "Voice call", tint = WaColors.TextSecondary, modifier = Modifier.size(18.dp))
                                     }
-                                    IconButton(onClick = { onPlaceCall(res.jid, true) }) {
+                                    IconButton(onClick = { onPlaceCall(res.jid, true) }, modifier = Modifier.size(36.dp)) {
                                         Icon(Icons.Rounded.Videocam, contentDescription = "Video call", tint = WaColors.TextSecondary, modifier = Modifier.size(18.dp))
                                     }
                                 }
@@ -221,58 +195,24 @@ fun ContactsScreen(
             }
         }
 
-        OutlinedTextField(
+        WaSearchBar(
             value = query,
             onValueChange = { query = it },
+            placeholder = "Search",
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 16.dp, vertical = 4.dp),
-            singleLine = true,
-            placeholder = { Text("Search", color = WaColors.TextMuted) },
-            leadingIcon = {
-                Icon(Icons.Rounded.Search, contentDescription = null, tint = WaColors.TextSecondary, modifier = Modifier.size(18.dp))
-            },
-            trailingIcon = {
-                if (query.isNotEmpty()) {
-                    IconButton(onClick = { query = "" }) {
-                        Icon(Icons.Rounded.Close, contentDescription = "Clear", tint = WaColors.TextSecondary, modifier = Modifier.size(18.dp))
-                    }
-                }
-            },
-            shape = RoundedCornerShape(WaShapes.InputRadius),
-            colors = OutlinedTextFieldDefaults.colors(
-                focusedContainerColor = WaColors.InputBackground,
-                unfocusedContainerColor = WaColors.InputBackground,
-                focusedBorderColor = WaColors.Primary,
-                unfocusedBorderColor = WaColors.CardBorder,
-                focusedTextColor = WaColors.TextPrimary,
-                unfocusedTextColor = WaColors.TextPrimary,
-            ),
+                .padding(horizontal = WaDimens.ScreenHorizontal),
         )
 
         LazyRow(
-            contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp),
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            contentPadding = PaddingValues(horizontal = WaDimens.ScreenHorizontal, vertical = 10.dp),
+            horizontalArrangement = Arrangement.spacedBy(WaDimens.CompactGap),
         ) {
             items(ContactFilter.entries, key = { it.name }) { item ->
-                val selected = filter == item
-                FilterChip(
-                    selected = selected,
+                WaFilterChip(
+                    label = item.label,
+                    selected = filter == item,
                     onClick = { filter = item },
-                    label = { Text(item.label, style = MaterialTheme.typography.bodyMedium) },
-                    shape = RoundedCornerShape(WaShapes.InputRadius),
-                    colors = FilterChipDefaults.filterChipColors(
-                        selectedContainerColor = WaColors.SurfaceElevated,
-                        selectedLabelColor = WaColors.Primary,
-                        containerColor = WaColors.Surface,
-                        labelColor = WaColors.TextSecondary,
-                    ),
-                    border = FilterChipDefaults.filterChipBorder(
-                        enabled = true,
-                        selected = selected,
-                        borderColor = WaColors.CardBorder,
-                        selectedBorderColor = WaColors.Primary.copy(alpha = 0.6f),
-                    ),
                 )
             }
         }
@@ -281,7 +221,9 @@ fun ContactsScreen(
 
         if (filtered.isEmpty()) {
             Box(
-                modifier = Modifier.fillMaxSize(),
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(24.dp),
                 contentAlignment = Alignment.Center,
             ) {
                 Text(
@@ -298,71 +240,76 @@ fun ContactsScreen(
                 ) { contact ->
                     val title = contact.fullName.ifBlank { contact.pushName.ifBlank { contact.jid } }
                     val isGroup = contact.jid.endsWith("@g.us")
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = 16.dp, vertical = 10.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(12.dp),
-                    ) {
-                        WaAvatar(
-                            name = title,
-                            avatarPath = contact.avatarPath,
-                            isOnline = contact.isOnline,
-                            size = 44.dp,
-                        )
-                        Column(
-                            modifier = Modifier.weight(1f),
-                            verticalArrangement = Arrangement.spacedBy(2.dp),
+                    Column(modifier = Modifier.animateItem()) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = WaDimens.ScreenHorizontal, vertical = WaDimens.ListRowVerticalPadding),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(12.dp),
                         ) {
-                            Text(
-                                text = title,
-                                style = MaterialTheme.typography.titleMedium,
-                                color = WaColors.TextPrimary,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
+                            WaAvatar(
+                                name = title,
+                                avatarPath = contact.avatarPath,
+                                isOnline = contact.isOnline,
+                                size = WaDimens.ListAvatarSize,
                             )
-                            Text(
-                                text = contact.phone.ifBlank { contact.jid },
-                                style = MaterialTheme.typography.labelMedium,
-                                color = WaColors.TextSecondary,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                            )
-                        }
-                        Row {
-                            IconButton(onClick = { onOpenChat(contact.jid) }) {
-                                Icon(
-                                    Icons.Rounded.ChatBubbleOutline,
-                                    contentDescription = "Open chat",
-                                    tint = WaColors.Primary,
-                                    modifier = Modifier.size(18.dp),
+                            Column(
+                                modifier = Modifier.weight(1f),
+                                verticalArrangement = Arrangement.spacedBy(4.dp),
+                            ) {
+                                Text(
+                                    text = title,
+                                    style = MaterialTheme.typography.titleMedium,
+                                    color = WaColors.TextPrimary,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                                Text(
+                                    text = contact.phone.ifBlank { contact.jid },
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = WaColors.TextSecondary,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
                                 )
                             }
-                            if (!isGroup) {
-                                IconButton(onClick = { onPlaceCall(contact.jid, false) }) {
+                            Row(
+                                horizontalArrangement = Arrangement.spacedBy(2.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                IconButton(onClick = { onOpenChat(contact.jid) }, modifier = Modifier.size(36.dp)) {
                                     Icon(
-                                        Icons.Rounded.Call,
-                                        contentDescription = "Voice call",
-                                        tint = WaColors.TextSecondary,
+                                        Icons.Rounded.ChatBubbleOutline,
+                                        contentDescription = "Open chat",
+                                        tint = WaColors.Primary,
                                         modifier = Modifier.size(18.dp),
                                     )
                                 }
-                                IconButton(onClick = { onPlaceCall(contact.jid, true) }) {
-                                    Icon(
-                                        Icons.Rounded.Videocam,
-                                        contentDescription = "Video call",
-                                        tint = WaColors.TextSecondary,
-                                        modifier = Modifier.size(18.dp),
-                                    )
+                                if (!isGroup) {
+                                    IconButton(onClick = { onPlaceCall(contact.jid, false) }, modifier = Modifier.size(36.dp)) {
+                                        Icon(
+                                            Icons.Rounded.Call,
+                                            contentDescription = "Voice call",
+                                            tint = WaColors.TextSecondary,
+                                            modifier = Modifier.size(18.dp),
+                                        )
+                                    }
+                                    IconButton(onClick = { onPlaceCall(contact.jid, true) }, modifier = Modifier.size(36.dp)) {
+                                        Icon(
+                                            Icons.Rounded.Videocam,
+                                            contentDescription = "Video call",
+                                            tint = WaColors.TextSecondary,
+                                            modifier = Modifier.size(18.dp),
+                                        )
+                                    }
                                 }
                             }
                         }
+                        HorizontalDivider(
+                            color = WaColors.Divider,
+                            modifier = Modifier.padding(start = WaDimens.ListDividerIndent),
+                        )
                     }
-                    HorizontalDivider(
-                        color = WaColors.Divider,
-                        modifier = Modifier.padding(start = 72.dp),
-                    )
                 }
             }
         }

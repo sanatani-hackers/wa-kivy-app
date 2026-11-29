@@ -6,6 +6,8 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
@@ -13,9 +15,8 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.LazyRow
-import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.AutoAwesome
@@ -26,8 +27,6 @@ import androidx.compose.material.icons.rounded.Restore
 import androidx.compose.material.icons.rounded.Shield
 import androidx.compose.material.icons.rounded.Visibility
 import androidx.compose.material.icons.rounded.VisibilityOff
-import androidx.compose.material3.FilterChip
-import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -44,6 +43,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.text.style.TextOverflow
@@ -58,7 +58,10 @@ import kt.sanatani.wapower.features.CallGuardConfig
 import kt.sanatani.wapower.features.CallGuardMode
 import kt.sanatani.wapower.features.PowerToolsState
 import kt.sanatani.wapower.features.ReminderItem
+import kt.sanatani.wapower.ui.components.WaAnimatedSection
+import kt.sanatani.wapower.ui.components.WaFilterChip
 import kt.sanatani.wapower.ui.components.WaPrimaryButton
+import kt.sanatani.wapower.ui.components.WaSearchBar
 import kt.sanatani.wapower.ui.components.WaSecondaryButton
 import kt.sanatani.wapower.ui.components.WaSectionCard
 import kt.sanatani.wapower.ui.components.WaSwitchRow
@@ -68,6 +71,8 @@ import kt.sanatani.wapower.ui.components.waTextFieldColors
 import kt.sanatani.wapower.ui.theme.WaColors
 import kt.sanatani.wapower.ui.theme.WaDimens
 import kt.sanatani.wapower.ui.theme.WaShapes
+
+@OptIn(ExperimentalLayoutApi::class)
 
 @Composable
 fun ToolsScreen(
@@ -205,20 +210,16 @@ fun ToolsScreen(
                         onCheckedChange = { v -> onUpdateAi { it.copy(allowFromOthers = v) } },
                     )
 
-                Text("Provider format", style = MaterialTheme.typography.labelMedium, color = WaColors.TextSecondary)
-                LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    items(AiFormat.entries, key = { "fmt_${it.name}" }) { fmt ->
-                        FilterChip(
+                Text("Provider format", style = MaterialTheme.typography.bodyMedium, color = WaColors.TextSecondary)
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(WaDimens.CompactGap),
+                    verticalArrangement = Arrangement.spacedBy(WaDimens.CompactGap),
+                ) {
+                    AiFormat.entries.forEach { fmt ->
+                        WaFilterChip(
+                            label = fmt.label,
                             selected = powerState.ai.format == fmt,
                             onClick = { onUpdateAi { it.copy(format = fmt) } },
-                            label = { Text(fmt.label) },
-                            shape = RoundedCornerShape(WaShapes.InputRadius),
-                            colors = FilterChipDefaults.filterChipColors(
-                                selectedContainerColor = WaColors.SurfaceElevated,
-                                selectedLabelColor = WaColors.Primary,
-                                containerColor = WaColors.Surface,
-                                labelColor = WaColors.TextSecondary,
-                            ),
                         )
                     }
                 }
@@ -306,7 +307,7 @@ fun ToolsScreen(
                         },
                     )
                 }
-                if (aiTestOutput.isNotBlank()) {
+                WaAnimatedSection(visible = aiTestOutput.isNotBlank()) {
                     Text(
                         text = aiTestOutput,
                         style = MaterialTheme.typography.bodyMedium,
@@ -319,38 +320,30 @@ fun ToolsScreen(
         // 3. Call Guard
         item(key = "tools_call_guard") {
             WaSectionCard(title = "Call Guard & Auto-DJ", icon = Icons.Rounded.Shield) {
-                Text("Incoming voice policy", style = MaterialTheme.typography.labelMedium, color = WaColors.TextSecondary)
-                LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    items(CallGuardMode.entries, key = { "cgv_${it.name}" }) { mode ->
-                        FilterChip(
+                Text("Incoming voice policy", style = MaterialTheme.typography.bodyMedium, color = WaColors.TextSecondary)
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(WaDimens.CompactGap),
+                    verticalArrangement = Arrangement.spacedBy(WaDimens.CompactGap),
+                ) {
+                    CallGuardMode.entries.forEach { mode ->
+                        WaFilterChip(
+                            label = mode.label,
                             selected = powerState.callGuard.voiceMode == mode,
                             onClick = { onUpdateCallGuard { it.copy(voiceMode = mode) } },
-                            label = { Text(mode.label) },
-                            shape = RoundedCornerShape(WaShapes.InputRadius),
-                            colors = FilterChipDefaults.filterChipColors(
-                                selectedContainerColor = WaColors.SurfaceElevated,
-                                selectedLabelColor = WaColors.Primary,
-                                containerColor = WaColors.Surface,
-                                labelColor = WaColors.TextSecondary,
-                            ),
                         )
                     }
                 }
 
-                Text("Incoming video policy", style = MaterialTheme.typography.labelMedium, color = WaColors.TextSecondary)
-                LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    items(listOf("same" to "Same", "music" to "Music", "reject" to "Reject", "off" to "Off"), key = { "cgvid_${it.first}" }) { (id, lbl) ->
-                        FilterChip(
+                Text("Incoming video policy", style = MaterialTheme.typography.bodyMedium, color = WaColors.TextSecondary)
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(WaDimens.CompactGap),
+                    verticalArrangement = Arrangement.spacedBy(WaDimens.CompactGap),
+                ) {
+                    listOf("same" to "Same", "music" to "Music", "reject" to "Reject", "off" to "Off").forEach { (id, lbl) ->
+                        WaFilterChip(
+                            label = lbl,
                             selected = powerState.callGuard.videoMode == id,
                             onClick = { onUpdateCallGuard { it.copy(videoMode = id) } },
-                            label = { Text(lbl) },
-                            shape = RoundedCornerShape(WaShapes.InputRadius),
-                            colors = FilterChipDefaults.filterChipColors(
-                                selectedContainerColor = WaColors.SurfaceElevated,
-                                selectedLabelColor = WaColors.Primary,
-                                containerColor = WaColors.Surface,
-                                labelColor = WaColors.TextSecondary,
-                            ),
                         )
                     }
                 }
@@ -394,19 +387,17 @@ fun ToolsScreen(
                     horizontalArrangement = Arrangement.spacedBy(WaDimens.CompactGap),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    OutlinedTextField(
+                    WaSearchBar(
                         value = vipInput,
                         onValueChange = { vipInput = it },
+                        placeholder = "Add VIP number",
+                        leadingIcon = null,
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Phone),
                         modifier = Modifier.weight(1f),
-                        singleLine = true,
-                        placeholder = { Text("Add VIP number", color = WaColors.TextMuted) },
-                        shape = RoundedCornerShape(WaShapes.InputRadius),
-                        colors = waTextFieldColors(),
                     )
                     WaSecondaryButton(
                         text = "VIP",
                         icon = Icons.Rounded.Add,
-                        compact = true,
                         onClick = {
                             val clean = vipInput.filter { it.isDigit() }
                             if (clean.length >= 6) {
@@ -417,19 +408,17 @@ fun ToolsScreen(
                     )
                 }
                 if (powerState.callGuard.vipNumbers.isNotEmpty()) {
-                    LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                        items(powerState.callGuard.vipNumbers, key = { "vip_$it" }) { num ->
-                            FilterChip(
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(WaDimens.CompactGap),
+                        verticalArrangement = Arrangement.spacedBy(WaDimens.CompactGap),
+                    ) {
+                        powerState.callGuard.vipNumbers.forEach { num ->
+                            WaFilterChip(
+                                label = "VIP $num ×",
                                 selected = true,
                                 onClick = {
                                     onUpdateCallGuard { it.copy(vipNumbers = it.vipNumbers.filterNot { n -> n == num }) }
                                 },
-                                label = { Text("VIP $num ×") },
-                                shape = RoundedCornerShape(WaShapes.InputRadius),
-                                colors = FilterChipDefaults.filterChipColors(
-                                    selectedContainerColor = WaColors.SurfaceElevated,
-                                    selectedLabelColor = WaColors.PrimaryLight,
-                                ),
                             )
                         }
                     }
@@ -440,21 +429,19 @@ fun ToolsScreen(
                     horizontalArrangement = Arrangement.spacedBy(WaDimens.CompactGap),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    OutlinedTextField(
+                    WaSearchBar(
                         value = blockInput,
                         onValueChange = { blockInput = it },
+                        placeholder = "Add blocked number",
+                        leadingIcon = null,
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Phone),
                         modifier = Modifier.weight(1f),
-                        singleLine = true,
-                        placeholder = { Text("Add blocked number", color = WaColors.TextMuted) },
-                        shape = RoundedCornerShape(WaShapes.InputRadius),
-                        colors = waTextFieldColors(),
                     )
                     WaSecondaryButton(
                         text = "Block",
                         icon = Icons.Rounded.Add,
                         iconTint = WaColors.Danger,
                         textColor = WaColors.Danger,
-                        compact = true,
                         onClick = {
                             val clean = blockInput.filter { it.isDigit() }
                             if (clean.length >= 6) {
@@ -465,19 +452,18 @@ fun ToolsScreen(
                     )
                 }
                 if (powerState.callGuard.blockedNumbers.isNotEmpty()) {
-                    LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                        items(powerState.callGuard.blockedNumbers, key = { "blk_$it" }) { num ->
-                            FilterChip(
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(WaDimens.CompactGap),
+                        verticalArrangement = Arrangement.spacedBy(WaDimens.CompactGap),
+                    ) {
+                        powerState.callGuard.blockedNumbers.forEach { num ->
+                            WaFilterChip(
+                                label = "Blk $num ×",
                                 selected = true,
+                                accentDanger = true,
                                 onClick = {
                                     onUpdateCallGuard { it.copy(blockedNumbers = it.blockedNumbers.filterNot { n -> n == num }) }
                                 },
-                                label = { Text("Blk $num ×") },
-                                shape = RoundedCornerShape(WaShapes.InputRadius),
-                                colors = FilterChipDefaults.filterChipColors(
-                                    selectedContainerColor = WaColors.SurfaceElevated,
-                                    selectedLabelColor = WaColors.Danger,
-                                ),
                             )
                         }
                     }

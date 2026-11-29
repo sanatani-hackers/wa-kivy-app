@@ -82,7 +82,9 @@ import kt.sanatani.wapower.core.ConnectionPhase
 import kt.sanatani.wapower.core.GhostConfig
 import kt.sanatani.wapower.core.SyncState
 import kt.sanatani.wapower.core.WaUiState
+import kt.sanatani.wapower.ui.components.WaAnimatedSection
 import kt.sanatani.wapower.ui.components.WaPrimaryButton
+import kt.sanatani.wapower.ui.components.WaPulseDot
 import kt.sanatani.wapower.ui.components.WaSecondaryButton
 import kt.sanatani.wapower.ui.components.WaSectionCard
 import kt.sanatani.wapower.ui.components.WaSwitchRow
@@ -243,11 +245,14 @@ private fun StatusSignal(phase: ConnectionPhase) {
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(8.dp),
     ) {
-        Box(
-            modifier = Modifier
-                .size(6.dp)
-                .clip(CircleShape)
-                .background(color),
+        WaPulseDot(
+            active = phase == ConnectionPhase.READY ||
+                phase == ConnectionPhase.CONNECTED ||
+                phase == ConnectionPhase.CONNECTING ||
+                phase == ConnectionPhase.AWAITING_PAIRING,
+            activeColor = color,
+            inactiveColor = color,
+            size = 7.dp,
         )
         Text(
             text = label,
@@ -380,7 +385,7 @@ private fun StatusCard(
                 )
             }
 
-            if (restoreNote.isNotBlank()) {
+            WaAnimatedSection(visible = restoreNote.isNotBlank()) {
                 val isError = restoreNote.startsWith("Restore failed:") ||
                     restoreNote.contains("No paired device", ignoreCase = true)
                 Text(

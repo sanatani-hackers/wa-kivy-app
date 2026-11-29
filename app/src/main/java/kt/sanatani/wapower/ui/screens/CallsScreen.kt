@@ -7,8 +7,9 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -17,11 +18,8 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
@@ -38,14 +36,12 @@ import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.SkipNext
 import androidx.compose.material.icons.rounded.Stop
 import androidx.compose.material.icons.rounded.Videocam
-import androidx.compose.material3.FilterChip
-import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -55,7 +51,6 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
@@ -66,16 +61,21 @@ import kt.sanatani.wapower.calls.BufferProfile
 import kt.sanatani.wapower.calls.CallDeckState
 import kt.sanatani.wapower.calls.VideoQuality
 import kt.sanatani.wapower.db.CallLogEntity
+import kt.sanatani.wapower.ui.components.WaAvatar
+import kt.sanatani.wapower.ui.components.WaFilterChip
 import kt.sanatani.wapower.ui.components.WaPrimaryButton
+import kt.sanatani.wapower.ui.components.WaPulseDot
+import kt.sanatani.wapower.ui.components.WaSearchBar
 import kt.sanatani.wapower.ui.components.WaSecondaryButton
 import kt.sanatani.wapower.ui.components.WaSectionCard
 import kt.sanatani.wapower.ui.components.WaSwitchRow
 import kt.sanatani.wapower.ui.components.WaTabHeader
 import kt.sanatani.wapower.ui.components.formatShortTime
-import kt.sanatani.wapower.ui.components.waTextFieldColors
 import kt.sanatani.wapower.ui.theme.WaColors
 import kt.sanatani.wapower.ui.theme.WaDimens
 import kt.sanatani.wapower.ui.theme.WaShapes
+
+@OptIn(ExperimentalLayoutApi::class)
 
 @Composable
 fun CallsScreen(
@@ -136,12 +136,7 @@ fun CallsScreen(
                 "VoIP & YouTube live deck"
             },
             trailing = {
-                Box(
-                    modifier = Modifier
-                        .size(8.dp)
-                        .clip(CircleShape)
-                        .background(if (deck.activeCalls.isNotEmpty()) WaColors.Primary else WaColors.TextMuted),
-                )
+                WaPulseDot(active = deck.activeCalls.isNotEmpty())
             },
         )
 
@@ -152,11 +147,21 @@ fun CallsScreen(
         ) {
             if (deck.statusNote.isNotBlank()) {
                 item(key = "status_note") {
-                    Text(
-                        text = deck.statusNote,
-                        style = MaterialTheme.typography.labelMedium,
-                        color = WaColors.PrimaryLight,
-                    )
+                    Surface(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .animateItem(),
+                        color = WaColors.SurfaceElevated,
+                        border = BorderStroke(WaShapes.BorderWidth, WaColors.Primary.copy(alpha = 0.45f)),
+                        shape = RoundedCornerShape(WaShapes.InputRadius),
+                    ) {
+                        Text(
+                            text = deck.statusNote,
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = WaColors.PrimaryLight,
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                        )
+                    }
                 }
             }
 
@@ -164,6 +169,7 @@ fun CallsScreen(
             items(deck.activeCalls, key = { "active_${it.callId}" }) { call ->
                 ActiveCallCard(
                     call = call,
+                    modifier = Modifier.animateItem(),
                     onAnswer = { onAnswerCall(call.callId) },
                     onAnswerWithMusic = { onAnswerWithMusic(call.callId) },
                     onDecline = { onDeclineCall(call.callId) },
@@ -182,15 +188,13 @@ fun CallsScreen(
             // Dialer Card
             item(key = "dialer") {
                 WaSectionCard(title = "Place call", icon = Icons.Rounded.Call) {
-                    OutlinedTextField(
+                    WaSearchBar(
                         value = dialTarget,
                         onValueChange = { dialTarget = it },
-                        modifier = Modifier.fillMaxWidth(),
-                        singleLine = true,
-                        placeholder = { Text("919876543210 or JID", color = WaColors.TextMuted) },
+                        placeholder = "919876543210 or JID",
+                        leadingIcon = Icons.Rounded.Call,
                         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Text),
-                        shape = RoundedCornerShape(WaShapes.InputRadius),
-                        colors = waTextFieldColors(),
+                        modifier = Modifier.fillMaxWidth(),
                     )
                     Row(
                         modifier = Modifier.fillMaxWidth(),
@@ -219,7 +223,6 @@ fun CallsScreen(
                         WaSecondaryButton(
                             text = "Pick local audio or video",
                             icon = Icons.Rounded.AudioFile,
-                            compact = true,
                             modifier = Modifier.fillMaxWidth(),
                             onClick = {
                                 runCatching { localTrackPicker.launch(arrayOf("audio/*", "video/*")) }
@@ -235,21 +238,17 @@ fun CallsScreen(
                         horizontalArrangement = Arrangement.spacedBy(WaDimens.CompactGap),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
-                        OutlinedTextField(
+                        WaSearchBar(
                             value = ytInput,
                             onValueChange = { ytInput = it },
-                            modifier = Modifier.weight(1f),
-                            singleLine = true,
-                            placeholder = { Text("Search song or YouTube URL", color = WaColors.TextMuted) },
+                            placeholder = "Search song or YouTube URL",
                             keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
                             keyboardActions = KeyboardActions(onSearch = { onSearchYouTube(ytInput) }),
-                            shape = RoundedCornerShape(WaShapes.InputRadius),
-                            colors = waTextFieldColors(),
+                            modifier = Modifier.weight(1f),
                         )
                         WaSecondaryButton(
                             text = "Find",
                             icon = Icons.Rounded.Search,
-                            compact = true,
                             loading = deck.searching,
                             enabled = !deck.searching,
                             onClick = { onSearchYouTube(ytInput) },
@@ -263,7 +262,6 @@ fun CallsScreen(
                         WaPrimaryButton(
                             text = "Stream audio",
                             icon = Icons.Rounded.MusicNote,
-                            compact = true,
                             enabled = selectedCall != null && ytInput.isNotBlank() && !deck.streamingBusy,
                             modifier = Modifier.weight(1f),
                             onClick = {
@@ -274,7 +272,6 @@ fun CallsScreen(
                         WaSecondaryButton(
                             text = "Stream video",
                             icon = Icons.Rounded.Videocam,
-                            compact = true,
                             enabled = selectedCall != null && ytInput.isNotBlank() && !deck.streamingBusy,
                             modifier = Modifier.weight(1f),
                             onClick = {
@@ -286,36 +283,30 @@ fun CallsScreen(
 
                     HorizontalDivider(color = WaColors.Divider)
 
-                    Text("Stream settings", style = MaterialTheme.typography.bodyMedium, color = WaColors.TextSecondary)
-                    LazyRow(horizontalArrangement = Arrangement.spacedBy(WaDimens.CompactGap)) {
-                        items(VideoQuality.entries, key = { it.name }) { q ->
-                            val selected = deck.videoQuality == q
-                            FilterChip(
-                                selected = selected,
+                    Text("Video quality", style = MaterialTheme.typography.bodyMedium, color = WaColors.TextSecondary)
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(WaDimens.CompactGap),
+                        verticalArrangement = Arrangement.spacedBy(WaDimens.CompactGap),
+                    ) {
+                        VideoQuality.entries.forEach { q ->
+                            WaFilterChip(
+                                label = q.label,
+                                selected = deck.videoQuality == q,
                                 onClick = { onSetVideoQuality(q) },
-                                label = { Text(q.label) },
-                                shape = RoundedCornerShape(WaShapes.InputRadius),
-                                colors = FilterChipDefaults.filterChipColors(
-                                    selectedContainerColor = WaColors.SurfaceElevated,
-                                    selectedLabelColor = WaColors.Primary,
-                                    containerColor = WaColors.Surface,
-                                    labelColor = WaColors.TextSecondary,
-                                ),
                             )
                         }
-                        items(BufferProfile.entries, key = { it.name }) { bp ->
-                            val selected = deck.bufferProfile == bp
-                            FilterChip(
-                                selected = selected,
+                    }
+
+                    Text("Buffer profile", style = MaterialTheme.typography.bodyMedium, color = WaColors.TextSecondary)
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(WaDimens.CompactGap),
+                        verticalArrangement = Arrangement.spacedBy(WaDimens.CompactGap),
+                    ) {
+                        BufferProfile.entries.forEach { bp ->
+                            WaFilterChip(
+                                label = bp.label,
+                                selected = deck.bufferProfile == bp,
                                 onClick = { onSetBufferProfile(bp) },
-                                label = { Text(bp.label) },
-                                shape = RoundedCornerShape(WaShapes.InputRadius),
-                                colors = FilterChipDefaults.filterChipColors(
-                                    selectedContainerColor = WaColors.SurfaceElevated,
-                                    selectedLabelColor = WaColors.Primary,
-                                    containerColor = WaColors.Surface,
-                                    labelColor = WaColors.TextSecondary,
-                                ),
                             )
                         }
                     }
@@ -404,41 +395,48 @@ fun CallsScreen(
         }
 
         // Call History
-        item(key = "history_hdr") {
-            Text("Recent calls", style = MaterialTheme.typography.titleMedium, color = WaColors.TextPrimary)
-        }
-        if (callHistory.isEmpty()) {
-            item(key = "history_empty") {
-                Text("No call logs yet", style = MaterialTheme.typography.bodyMedium, color = WaColors.TextMuted)
-            }
-        } else {
-            items(callHistory, key = { "hist_${it.callId}" }) { log ->
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(vertical = 6.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                ) {
-                    Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                        Text(
-                            text = log.peerJid.substringBefore('@').substringBefore(':').ifBlank { log.peerJid },
-                            style = MaterialTheme.typography.bodyLarge,
-                            color = WaColors.TextPrimary,
-                        )
-                        Text(
-                            text = "${log.direction} • ${if (log.isVideo) "video" else "voice"} • ${log.status}",
-                            style = MaterialTheme.typography.labelMedium,
-                            color = WaColors.TextSecondary,
-                        )
+        item(key = "history_card") {
+            WaSectionCard(title = "Recent calls", icon = Icons.Rounded.Call) {
+                if (callHistory.isEmpty()) {
+                    Text("No call logs yet", style = MaterialTheme.typography.bodyMedium, color = WaColors.TextMuted)
+                } else {
+                    callHistory.forEachIndexed { idx, log ->
+                        val peerLabel = log.peerJid.substringBefore('@').substringBefore(':').ifBlank { log.peerJid }
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(vertical = 4.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(12.dp),
+                        ) {
+                            WaAvatar(name = peerLabel, avatarPath = "", size = 38.dp)
+                            Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                Text(
+                                    text = peerLabel,
+                                    style = MaterialTheme.typography.titleMedium,
+                                    color = WaColors.TextPrimary,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                                Text(
+                                    text = "${log.direction} • ${if (log.isVideo) "video" else "voice"} • ${log.status}",
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = WaColors.TextSecondary,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                            }
+                            Text(
+                                text = formatShortTime(log.startedAt),
+                                style = MaterialTheme.typography.labelMedium,
+                                color = WaColors.TextMuted,
+                            )
+                        }
+                        if (idx < callHistory.lastIndex) {
+                            HorizontalDivider(color = WaColors.Divider, modifier = Modifier.padding(start = 50.dp))
+                        }
                     }
-                    Text(
-                        text = formatShortTime(log.startedAt),
-                        style = MaterialTheme.typography.labelMedium,
-                        color = WaColors.TextMuted,
-                    )
                 }
-                HorizontalDivider(color = WaColors.Divider)
             }
         }
     }
@@ -448,6 +446,7 @@ fun CallsScreen(
 @Composable
 private fun ActiveCallCard(
     call: ActiveCallInfo,
+    modifier: Modifier = Modifier,
     onAnswer: () -> Unit,
     onAnswerWithMusic: () -> Unit,
     onDecline: () -> Unit,
@@ -463,6 +462,7 @@ private fun ActiveCallCard(
 ) {
     WaSectionCard(
         title = call.peerDisplay.ifBlank { call.peer },
+        modifier = modifier,
         elevated = true,
         accentBorder = true,
     ) {
@@ -479,12 +479,7 @@ private fun ActiveCallCard(
                 overflow = TextOverflow.Ellipsis,
                 modifier = Modifier.weight(1f),
             )
-            Box(
-                modifier = Modifier
-                    .size(8.dp)
-                    .clip(CircleShape)
-                    .background(WaColors.Primary),
-            )
+            WaPulseDot(active = call.phase != "ended")
         }
 
         if (call.nowPlaying.isNotBlank()) {
@@ -501,13 +496,11 @@ private fun ActiveCallCard(
             Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(WaDimens.CompactGap)) {
                 WaPrimaryButton(
                     text = "Answer",
-                    compact = true,
                     onClick = onAnswer,
                     modifier = Modifier.weight(1f),
                 )
                 WaSecondaryButton(
                     text = "+Music",
-                    compact = true,
                     textColor = WaColors.Primary,
                     borderColor = WaColors.Primary.copy(alpha = 0.6f),
                     onClick = onAnswerWithMusic,
@@ -515,7 +508,6 @@ private fun ActiveCallCard(
                 )
                 WaSecondaryButton(
                     text = "Decline",
-                    compact = true,
                     textColor = WaColors.Danger,
                     borderColor = WaColors.Danger.copy(alpha = 0.5f),
                     onClick = onDecline,
@@ -531,49 +523,48 @@ private fun ActiveCallCard(
                 if (call.audioState == "playing") {
                     OutlinedButton(
                         onClick = onPause,
-                        modifier = Modifier.height(WaDimens.CompactButtonHeight),
-                        contentPadding = PaddingValues(horizontal = 12.dp),
+                        modifier = Modifier.size(WaDimens.ButtonHeight),
+                        contentPadding = PaddingValues(0.dp),
                         border = BorderStroke(WaShapes.BorderWidth, WaColors.CardBorder),
-                        shape = RoundedCornerShape(WaShapes.InputRadius),
+                        shape = RoundedCornerShape(WaShapes.ButtonRadius),
                     ) {
-                        Icon(Icons.Rounded.Pause, contentDescription = "Pause", tint = WaColors.TextPrimary, modifier = Modifier.size(16.dp))
+                        Icon(Icons.Rounded.Pause, contentDescription = "Pause", tint = WaColors.TextPrimary, modifier = Modifier.size(18.dp))
                     }
                 } else if (call.audioState == "paused") {
                     OutlinedButton(
                         onClick = onResume,
-                        modifier = Modifier.height(WaDimens.CompactButtonHeight),
-                        contentPadding = PaddingValues(horizontal = 12.dp),
+                        modifier = Modifier.size(WaDimens.ButtonHeight),
+                        contentPadding = PaddingValues(0.dp),
                         border = BorderStroke(WaShapes.BorderWidth, WaColors.CardBorder),
-                        shape = RoundedCornerShape(WaShapes.InputRadius),
+                        shape = RoundedCornerShape(WaShapes.ButtonRadius),
                     ) {
-                        Icon(Icons.Rounded.PlayArrow, contentDescription = "Resume", tint = WaColors.Primary, modifier = Modifier.size(16.dp))
+                        Icon(Icons.Rounded.PlayArrow, contentDescription = "Resume", tint = WaColors.Primary, modifier = Modifier.size(18.dp))
                     }
                 }
                 if (call.audioState != "idle") {
                     OutlinedButton(
                         onClick = onStop,
-                        modifier = Modifier.height(WaDimens.CompactButtonHeight),
-                        contentPadding = PaddingValues(horizontal = 12.dp),
+                        modifier = Modifier.size(WaDimens.ButtonHeight),
+                        contentPadding = PaddingValues(0.dp),
                         border = BorderStroke(WaShapes.BorderWidth, WaColors.CardBorder),
-                        shape = RoundedCornerShape(WaShapes.InputRadius),
+                        shape = RoundedCornerShape(WaShapes.ButtonRadius),
                     ) {
-                        Icon(Icons.Rounded.Stop, contentDescription = "Stop media", tint = WaColors.TextSecondary, modifier = Modifier.size(16.dp))
+                        Icon(Icons.Rounded.Stop, contentDescription = "Stop media", tint = WaColors.TextSecondary, modifier = Modifier.size(18.dp))
                     }
                     OutlinedButton(
                         onClick = onSkip,
-                        modifier = Modifier.height(WaDimens.CompactButtonHeight),
-                        contentPadding = PaddingValues(horizontal = 12.dp),
+                        modifier = Modifier.size(WaDimens.ButtonHeight),
+                        contentPadding = PaddingValues(0.dp),
                         border = BorderStroke(WaShapes.BorderWidth, WaColors.CardBorder),
-                        shape = RoundedCornerShape(WaShapes.InputRadius),
+                        shape = RoundedCornerShape(WaShapes.ButtonRadius),
                     ) {
-                        Icon(Icons.Rounded.SkipNext, contentDescription = "Skip", tint = WaColors.TextSecondary, modifier = Modifier.size(16.dp))
+                        Icon(Icons.Rounded.SkipNext, contentDescription = "Skip", tint = WaColors.TextSecondary, modifier = Modifier.size(18.dp))
                     }
                 }
                 Spacer(Modifier.weight(1f))
                 WaPrimaryButton(
                     text = "Hang up",
                     icon = Icons.Rounded.CallEnd,
-                    compact = true,
                     danger = true,
                     onClick = onHangup,
                 )
@@ -585,7 +576,6 @@ private fun ActiveCallCard(
             ) {
                 WaSecondaryButton(
                     text = if (call.recordingAudio) "Stop Rec" else "Rec Audio",
-                    compact = true,
                     textColor = if (call.recordingAudio) WaColors.Danger else WaColors.TextSecondary,
                     borderColor = if (call.recordingAudio) WaColors.Danger else WaColors.CardBorder,
                     onClick = onToggleRecAudio,
@@ -594,7 +584,6 @@ private fun ActiveCallCard(
                 if (call.isVideo) {
                     WaSecondaryButton(
                         text = if (call.recordingVideo) "Stop VRec" else "Rec Video",
-                        compact = true,
                         textColor = if (call.recordingVideo) WaColors.Danger else WaColors.TextSecondary,
                         borderColor = if (call.recordingVideo) WaColors.Danger else WaColors.CardBorder,
                         onClick = onToggleRecVideo,
@@ -603,7 +592,6 @@ private fun ActiveCallCard(
                 }
                 WaSecondaryButton(
                     text = if (call.videoActive) "Cam Off" else "Cam On",
-                    compact = true,
                     textColor = if (call.videoActive) WaColors.Primary else WaColors.TextSecondary,
                     borderColor = if (call.videoActive) WaColors.Primary else WaColors.CardBorder,
                     onClick = onToggleVideo,
@@ -620,10 +608,10 @@ private fun ActiveCallCard(
                         onClick = { onReact(emoji) },
                         modifier = Modifier
                             .weight(1f)
-                            .height(WaDimens.CompactButtonHeight),
+                            .height(WaDimens.ButtonHeight),
                         contentPadding = PaddingValues(0.dp),
                         border = BorderStroke(WaShapes.BorderWidth, WaColors.CardBorder),
-                        shape = RoundedCornerShape(WaShapes.InputRadius),
+                        shape = RoundedCornerShape(WaShapes.ButtonRadius),
                     ) {
                         Text(emoji)
                     }

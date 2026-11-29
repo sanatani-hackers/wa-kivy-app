@@ -37,7 +37,10 @@ import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.launch
 import kt.sanatani.wapower.BuildConfig
 import kt.sanatani.wapower.core.GhostConfig
+import kt.sanatani.wapower.core.SyncState
 import kt.sanatani.wapower.core.WaUiState
+import kt.sanatani.wapower.ui.components.WaAnimatedSection
+import kt.sanatani.wapower.ui.components.WaPulseDot
 import kt.sanatani.wapower.ui.components.WaSecondaryButton
 import kt.sanatani.wapower.ui.components.WaSectionCard
 import kt.sanatani.wapower.ui.components.WaSwitchRow
@@ -80,6 +83,9 @@ fun SettingsScreen(
         WaTabHeader(
             title = "Settings",
             subtitle = "${state.selfJid ?: "Not paired"}  •  ${state.syncState.name}",
+            trailing = {
+                WaPulseDot(active = state.syncState == SyncState.READY)
+            },
         )
 
         LazyColumn(
@@ -201,7 +207,7 @@ fun SettingsScreen(
                         icon = Icons.Rounded.SystemUpdate,
                         modifier = Modifier.fillMaxWidth(),
                     )
-                    if (otaStatus.isNotBlank()) {
+                    WaAnimatedSection(visible = otaStatus.isNotBlank()) {
                         Text(otaStatus, style = MaterialTheme.typography.labelMedium, color = WaColors.PrimaryLight)
                     }
                 }
@@ -230,7 +236,7 @@ fun SettingsScreen(
                                 modifier = Modifier.weight(1f),
                             )
                         }
-                        if (maintNote.isNotBlank()) {
+                        WaAnimatedSection(visible = maintNote.isNotBlank()) {
                             Text(maintNote, style = MaterialTheme.typography.labelMedium, color = WaColors.PrimaryLight)
                         }
                         HorizontalDivider(color = WaColors.Divider)

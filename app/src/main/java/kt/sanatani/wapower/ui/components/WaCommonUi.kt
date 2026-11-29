@@ -1,5 +1,18 @@
 package kt.sanatani.wapower.ui.components
 
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -15,24 +28,33 @@ import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Build
 import androidx.compose.material.icons.rounded.Call
 import androidx.compose.material.icons.rounded.ChatBubbleOutline
+import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Contacts
+import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.NavigationBar
 import androidx.compose.material3.NavigationBarItem
@@ -44,10 +66,18 @@ import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.scale
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.TextStyle
@@ -84,8 +114,8 @@ fun WaTabHeader(
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .defaultMinSize(minHeight = 64.dp)
-                .padding(horizontal = WaDimens.ScreenHorizontal, vertical = 12.dp),
+                .heightIn(min = WaDimens.HeaderHeight)
+                .padding(horizontal = WaDimens.ScreenHorizontal, vertical = 10.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.SpaceBetween,
         ) {
@@ -201,7 +231,8 @@ fun WaPrimaryButton(
             }
             Text(
                 text = text,
-                fontWeight = FontWeight.Medium,
+                style = (if (compact) MaterialTheme.typography.bodyMedium else MaterialTheme.typography.bodyLarge)
+                    .copy(fontWeight = FontWeight.Medium),
                 maxLines = 1,
                 softWrap = false,
                 overflow = TextOverflow.Ellipsis,
@@ -228,7 +259,7 @@ fun WaSecondaryButton(
         onClick = onClick,
         enabled = enabled && !loading,
         modifier = modifier.height(h),
-        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 0.dp),
+        contentPadding = PaddingValues(horizontal = if (compact) 10.dp else 12.dp, vertical = 0.dp),
         border = BorderStroke(WaShapes.BorderWidth, borderColor),
         shape = RoundedCornerShape(WaShapes.ButtonRadius),
     ) {
@@ -246,13 +277,130 @@ fun WaSecondaryButton(
             Text(
                 text = text,
                 color = textColor,
-                fontWeight = FontWeight.Medium,
+                style = (if (compact) MaterialTheme.typography.bodyMedium else MaterialTheme.typography.bodyLarge)
+                    .copy(fontWeight = FontWeight.Medium),
                 maxLines = 1,
                 softWrap = false,
                 overflow = TextOverflow.Ellipsis,
             )
         }
     }
+}
+
+@Composable
+fun WaSearchBar(
+    value: String,
+    onValueChange: (String) -> Unit,
+    placeholder: String,
+    modifier: Modifier = Modifier,
+    leadingIcon: ImageVector? = Icons.Rounded.Search,
+    height: Dp = WaDimens.ButtonHeight,
+    keyboardOptions: KeyboardOptions = KeyboardOptions.Default,
+    keyboardActions: KeyboardActions = KeyboardActions.Default,
+) {
+    var focused by remember { mutableStateOf(false) }
+    val border = if (focused) WaColors.Primary else WaColors.CardBorder
+
+    Surface(
+        modifier = modifier.height(height),
+        color = WaColors.InputBackground,
+        shape = RoundedCornerShape(WaShapes.InputRadius),
+        border = BorderStroke(WaShapes.BorderWidth, border),
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(horizontal = 12.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            if (leadingIcon != null) {
+                Icon(
+                    imageVector = leadingIcon,
+                    contentDescription = null,
+                    tint = WaColors.TextSecondary,
+                    modifier = Modifier.size(18.dp),
+                )
+            }
+            Box(
+                modifier = Modifier.weight(1f),
+                contentAlignment = Alignment.CenterStart,
+            ) {
+                if (value.isEmpty()) {
+                    Text(
+                        text = placeholder,
+                        style = MaterialTheme.typography.bodyLarge,
+                        color = WaColors.TextMuted,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+                BasicTextField(
+                    value = value,
+                    onValueChange = onValueChange,
+                    singleLine = true,
+                    textStyle = MaterialTheme.typography.bodyLarge.copy(color = WaColors.TextPrimary),
+                    cursorBrush = SolidColor(WaColors.Primary),
+                    keyboardOptions = keyboardOptions,
+                    keyboardActions = keyboardActions,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .onFocusChanged { focused = it.isFocused },
+                )
+            }
+            if (value.isNotEmpty()) {
+                IconButton(
+                    onClick = { onValueChange("") },
+                    modifier = Modifier.size(28.dp),
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.Close,
+                        contentDescription = "Clear",
+                        tint = WaColors.TextSecondary,
+                        modifier = Modifier.size(16.dp),
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+fun WaFilterChip(
+    label: String,
+    selected: Boolean,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    accentDanger: Boolean = false,
+) {
+    val activeColor = if (accentDanger) WaColors.Danger else WaColors.Primary
+    FilterChip(
+        selected = selected,
+        onClick = onClick,
+        modifier = modifier.height(WaDimens.ChipHeight),
+        label = {
+            Text(
+                text = label,
+                style = MaterialTheme.typography.bodyMedium,
+                maxLines = 1,
+                softWrap = false,
+                overflow = TextOverflow.Ellipsis,
+            )
+        },
+        shape = RoundedCornerShape(WaShapes.InputRadius),
+        colors = FilterChipDefaults.filterChipColors(
+            selectedContainerColor = WaColors.SurfaceElevated,
+            selectedLabelColor = if (accentDanger) WaColors.Danger else activeColor,
+            containerColor = WaColors.Surface,
+            labelColor = WaColors.TextSecondary,
+        ),
+        border = FilterChipDefaults.filterChipBorder(
+            enabled = true,
+            selected = selected,
+            borderColor = WaColors.CardBorder,
+            selectedBorderColor = activeColor.copy(alpha = 0.6f),
+        ),
+    )
 }
 
 @Composable
@@ -313,6 +461,11 @@ fun WaBottomBar(
         ) {
             MainTab.entries.forEach { tab ->
                 val selected = tab == currentTab
+                val iconScale by animateFloatAsState(
+                    targetValue = if (selected) 1.08f else 1.0f,
+                    animationSpec = spring(stiffness = Spring.StiffnessMediumLow),
+                    label = "tabIconScale",
+                )
                 NavigationBarItem(
                     selected = selected,
                     alwaysShowLabel = true,
@@ -321,7 +474,9 @@ fun WaBottomBar(
                         Icon(
                             imageVector = tab.icon,
                             contentDescription = tab.label,
-                            modifier = Modifier.size(20.dp),
+                            modifier = Modifier
+                                .size(20.dp)
+                                .scale(iconScale),
                         )
                     },
                     label = {
@@ -407,6 +562,51 @@ fun WaAvatar(
                     .border(2.dp, WaColors.Background, CircleShape),
             )
         }
+    }
+}
+
+@Composable
+fun WaPulseDot(
+    active: Boolean,
+    activeColor: Color = WaColors.Primary,
+    inactiveColor: Color = WaColors.TextMuted,
+    size: Dp = 8.dp,
+) {
+    val pulseAlpha = if (active) {
+        val transition = rememberInfiniteTransition(label = "dotPulse")
+        val a by transition.animateFloat(
+            initialValue = 1.0f,
+            targetValue = 0.42f,
+            animationSpec = infiniteRepeatable(
+                animation = tween(durationMillis = 1100),
+                repeatMode = RepeatMode.Reverse,
+            ),
+            label = "dotAlpha",
+        )
+        a
+    } else {
+        1.0f
+    }
+    Box(
+        modifier = Modifier
+            .size(size)
+            .alpha(pulseAlpha)
+            .clip(CircleShape)
+            .background(if (active) activeColor else inactiveColor),
+    )
+}
+
+@Composable
+fun WaAnimatedSection(
+    visible: Boolean,
+    content: @Composable () -> Unit,
+) {
+    AnimatedVisibility(
+        visible = visible,
+        enter = expandVertically(animationSpec = tween(200)) + fadeIn(animationSpec = tween(200)),
+        exit = shrinkVertically(animationSpec = tween(160)) + fadeOut(animationSpec = tween(140)),
+    ) {
+        content()
     }
 }
 
