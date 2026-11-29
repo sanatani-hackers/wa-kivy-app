@@ -162,10 +162,7 @@ fun WaSectionCard(
         colors = CardDefaults.cardColors(
             containerColor = if (elevated) WaColors.SurfaceElevated else WaColors.CardBackground,
         ),
-        border = BorderStroke(
-            WaShapes.BorderWidth,
-            if (accentBorder) WaColors.Primary.copy(alpha = 0.55f) else WaColors.CardBorder,
-        ),
+        border = if (accentBorder) BorderStroke(WaShapes.BorderWidth, WaColors.Primary.copy(alpha = 0.45f)) else null,
         shape = RoundedCornerShape(WaShapes.CardRadius),
     ) {
         Column(
@@ -189,7 +186,6 @@ fun WaSectionCard(
                     overflow = TextOverflow.Ellipsis,
                 )
             }
-            HorizontalDivider(color = WaColors.Divider)
             content()
         }
     }
@@ -206,12 +202,16 @@ fun WaPrimaryButton(
     compact: Boolean = false,
     danger: Boolean = false,
 ) {
-    val h = if (compact) WaDimens.CompactButtonHeight else WaDimens.ButtonHeight
+    val sizeMod = if (compact) {
+        Modifier.defaultMinSize(minWidth = WaDimens.MinTouchTarget, minHeight = WaDimens.CompactButtonHeight)
+    } else {
+        Modifier.heightIn(min = WaDimens.ButtonHeight)
+    }
     Button(
         onClick = onClick,
         enabled = enabled && !loading,
-        modifier = modifier.height(h),
-        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 0.dp),
+        modifier = modifier.then(sizeMod),
+        contentPadding = PaddingValues(horizontal = if (compact) 12.dp else 16.dp, vertical = 0.dp),
         colors = ButtonDefaults.buttonColors(
             containerColor = if (danger) WaColors.Danger else WaColors.ButtonBackground,
             contentColor = if (danger) WaColors.TextPrimary else WaColors.ButtonText,
@@ -254,13 +254,29 @@ fun WaSecondaryButton(
     loading: Boolean = false,
     compact: Boolean = false,
 ) {
-    val h = if (compact) WaDimens.CompactButtonHeight else WaDimens.ButtonHeight
-    OutlinedButton(
+    val sizeMod = if (compact) {
+        Modifier.defaultMinSize(minWidth = WaDimens.MinTouchTarget, minHeight = WaDimens.CompactButtonHeight)
+    } else {
+        Modifier.heightIn(min = WaDimens.ButtonHeight)
+    }
+    val isSemanticAccent = borderColor != WaColors.CardBorder && borderColor != Color.Transparent
+    val container = when {
+        textColor == WaColors.Danger -> WaColors.Danger.copy(alpha = 0.14f)
+        isSemanticAccent -> borderColor.copy(alpha = 0.14f)
+        else -> WaColors.InputBackground
+    }
+    Button(
         onClick = onClick,
         enabled = enabled && !loading,
-        modifier = modifier.height(h),
-        contentPadding = PaddingValues(horizontal = if (compact) 10.dp else 12.dp, vertical = 0.dp),
-        border = BorderStroke(WaShapes.BorderWidth, borderColor),
+        modifier = modifier.then(sizeMod),
+        contentPadding = PaddingValues(horizontal = if (compact) 12.dp else 16.dp, vertical = 0.dp),
+        colors = ButtonDefaults.buttonColors(
+            containerColor = container,
+            contentColor = textColor,
+            disabledContainerColor = WaColors.InputBackground.copy(alpha = 0.6f),
+            disabledContentColor = WaColors.TextMuted,
+        ),
+        border = if (isSemanticAccent) BorderStroke(WaShapes.BorderWidth, borderColor.copy(alpha = 0.4f)) else null,
         shape = RoundedCornerShape(WaShapes.ButtonRadius),
     ) {
         if (loading) {
@@ -276,7 +292,7 @@ fun WaSecondaryButton(
             }
             Text(
                 text = text,
-                color = textColor,
+                color = if (enabled) textColor else WaColors.TextMuted,
                 style = (if (compact) MaterialTheme.typography.bodyMedium else MaterialTheme.typography.bodyLarge)
                     .copy(fontWeight = FontWeight.Medium),
                 maxLines = 1,
@@ -295,30 +311,31 @@ fun WaSearchBar(
     modifier: Modifier = Modifier,
     leadingIcon: ImageVector? = Icons.Rounded.Search,
     height: Dp = WaDimens.ButtonHeight,
+    shape: androidx.compose.ui.graphics.Shape = RoundedCornerShape(WaShapes.InputRadius),
     keyboardOptions: KeyboardOptions = KeyboardOptions.Default,
     keyboardActions: KeyboardActions = KeyboardActions.Default,
 ) {
     var focused by remember { mutableStateOf(false) }
-    val border = if (focused) WaColors.Primary else WaColors.CardBorder
 
     Surface(
-        modifier = modifier.height(height),
+        modifier = modifier.heightIn(min = height),
         color = WaColors.InputBackground,
-        shape = RoundedCornerShape(WaShapes.InputRadius),
-        border = BorderStroke(WaShapes.BorderWidth, border),
+        shape = shape,
+        border = if (focused) BorderStroke(WaShapes.BorderWidth, WaColors.Primary.copy(alpha = 0.7f)) else null,
     ) {
         Row(
             modifier = Modifier
-                .fillMaxSize()
-                .padding(horizontal = 12.dp),
+                .fillMaxWidth()
+                .heightIn(min = height)
+                .padding(horizontal = 14.dp),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
         ) {
             if (leadingIcon != null) {
                 Icon(
                     imageVector = leadingIcon,
                     contentDescription = null,
-                    tint = WaColors.TextSecondary,
+                    tint = if (focused) WaColors.Primary else WaColors.TextSecondary,
                     modifier = Modifier.size(18.dp),
                 )
             }
@@ -351,13 +368,12 @@ fun WaSearchBar(
             if (value.isNotEmpty()) {
                 IconButton(
                     onClick = { onValueChange("") },
-                    modifier = Modifier.size(28.dp),
                 ) {
                     Icon(
                         imageVector = Icons.Rounded.Close,
                         contentDescription = "Clear",
                         tint = WaColors.TextSecondary,
-                        modifier = Modifier.size(16.dp),
+                        modifier = Modifier.size(18.dp),
                     )
                 }
             }
@@ -378,11 +394,10 @@ fun WaLabeledInput(
     keyboardOptions: KeyboardOptions = KeyboardOptions.Default,
 ) {
     var focused by remember { mutableStateOf(false) }
-    val border = if (focused) WaColors.Primary else WaColors.CardBorder
 
     Column(
         modifier = modifier.fillMaxWidth(),
-        verticalArrangement = Arrangement.spacedBy(5.dp),
+        verticalArrangement = Arrangement.spacedBy(6.dp),
     ) {
         Text(
             text = label,
@@ -397,12 +412,12 @@ fun WaLabeledInput(
                 .heightIn(min = WaDimens.ButtonHeight),
             color = WaColors.InputBackground,
             shape = RoundedCornerShape(WaShapes.InputRadius),
-            border = BorderStroke(WaShapes.BorderWidth, border),
+            border = if (focused) BorderStroke(WaShapes.BorderWidth, WaColors.Primary.copy(alpha = 0.7f)) else null,
         ) {
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 12.dp, vertical = 10.dp),
+                    .padding(horizontal = 14.dp, vertical = 12.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {
@@ -453,29 +468,26 @@ fun WaFilterChip(
     FilterChip(
         selected = selected,
         onClick = onClick,
-        modifier = modifier.height(WaDimens.ChipHeight),
+        modifier = modifier,
         label = {
             Text(
                 text = label,
-                style = MaterialTheme.typography.bodyMedium,
+                style = MaterialTheme.typography.bodyMedium.copy(
+                    fontWeight = if (selected) FontWeight.Medium else FontWeight.Normal,
+                ),
                 maxLines = 1,
                 softWrap = false,
                 overflow = TextOverflow.Ellipsis,
             )
         },
-        shape = RoundedCornerShape(WaShapes.InputRadius),
+        shape = RoundedCornerShape(WaShapes.PillRadius),
         colors = FilterChipDefaults.filterChipColors(
-            selectedContainerColor = WaColors.SurfaceElevated,
-            selectedLabelColor = if (accentDanger) WaColors.Danger else activeColor,
-            containerColor = WaColors.Surface,
+            selectedContainerColor = activeColor.copy(alpha = 0.16f),
+            selectedLabelColor = activeColor,
+            containerColor = WaColors.InputBackground,
             labelColor = WaColors.TextSecondary,
         ),
-        border = FilterChipDefaults.filterChipBorder(
-            enabled = true,
-            selected = selected,
-            borderColor = WaColors.CardBorder,
-            selectedBorderColor = activeColor.copy(alpha = 0.6f),
-        ),
+        border = null,
     )
 }
 
@@ -569,7 +581,7 @@ fun WaBottomBar(
                         selectedTextColor = WaColors.NavbarSelected,
                         unselectedIconColor = WaColors.NavbarUnselected,
                         unselectedTextColor = WaColors.NavbarUnselected,
-                        indicatorColor = WaColors.SurfaceElevated,
+                        indicatorColor = WaColors.Primary.copy(alpha = 0.16f),
                     ),
                 )
             }
@@ -582,7 +594,7 @@ fun WaAvatar(
     name: String,
     avatarPath: String,
     isOnline: Boolean = false,
-    size: Dp = 44.dp,
+    size: Dp = WaDimens.ListAvatarSize,
 ) {
     val initials = name
         .trim()
@@ -596,8 +608,7 @@ fun WaAvatar(
         Surface(
             modifier = Modifier.fillMaxSize(),
             shape = CircleShape,
-            color = WaColors.SurfaceElevated,
-            border = BorderStroke(1.dp, WaColors.CardBorder),
+            color = WaColors.InputBackground,
         ) {
             if (avatarPath.isNotBlank()) {
                 val model: Any = if (avatarPath.startsWith("http", ignoreCase = true)) {

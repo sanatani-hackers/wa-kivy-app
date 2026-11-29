@@ -5,6 +5,7 @@ import android.content.pm.PackageManager
 import android.os.Build
 import android.os.Bundle
 import androidx.activity.ComponentActivity
+import androidx.activity.SystemBarStyle
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
@@ -26,24 +27,25 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.WindowInsetsSides
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Call
 import androidx.compose.material.icons.rounded.CallEnd
 import androidx.compose.material.icons.rounded.Videocam
-import androidx.compose.material3.Button
-import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -69,6 +71,8 @@ import kt.sanatani.wapower.core.WaClientManager
 import kt.sanatani.wapower.service.WaForegroundService
 import kt.sanatani.wapower.ui.components.MainTab
 import kt.sanatani.wapower.ui.components.WaBottomBar
+import kt.sanatani.wapower.ui.components.WaPrimaryButton
+import kt.sanatani.wapower.ui.components.WaSecondaryButton
 import kt.sanatani.wapower.ui.screens.CallsScreen
 import kt.sanatani.wapower.ui.screens.ChatDetailScreen
 import kt.sanatani.wapower.ui.screens.ChatsScreen
@@ -77,6 +81,7 @@ import kt.sanatani.wapower.ui.screens.ContactsScreen
 import kt.sanatani.wapower.ui.screens.SettingsScreen
 import kt.sanatani.wapower.ui.screens.ToolsScreen
 import kt.sanatani.wapower.ui.theme.WaColors
+import kt.sanatani.wapower.ui.theme.WaDimens
 import kt.sanatani.wapower.ui.theme.WaPowerTheme
 import kt.sanatani.wapower.ui.theme.WaShapes
 
@@ -88,7 +93,10 @@ class MainActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        enableEdgeToEdge()
+        enableEdgeToEdge(
+            statusBarStyle = SystemBarStyle.dark(android.graphics.Color.TRANSPARENT),
+            navigationBarStyle = SystemBarStyle.dark(android.graphics.Color.TRANSPARENT),
+        )
         ensureNotificationPermission()
 
         setContent {
@@ -98,6 +106,7 @@ class MainActivity : ComponentActivity() {
                 val callController = WaClientManager.callController
                 val activeChats by repo.activeChats.collectAsStateWithLifecycle(initialValue = emptyList())
                 val archivedChats by repo.archivedChats.collectAsStateWithLifecycle(initialValue = emptyList())
+                val statusMessages by repo.statusMessages.collectAsStateWithLifecycle(initialValue = emptyList())
                 val contacts by repo.contacts.collectAsStateWithLifecycle(initialValue = emptyList())
                 val callDeck by callController.deckState.collectAsStateWithLifecycle()
                 val callHistory by callController.callHistory.collectAsStateWithLifecycle(initialValue = emptyList())
@@ -111,9 +120,12 @@ class MainActivity : ComponentActivity() {
                 var activeChatJid by rememberSaveable { mutableStateOf<String?>(null) }
                 var showConnectionPage by rememberSaveable { mutableStateOf(false) }
 
-                // Auto-start foreground engine if a saved session already exists
-                LaunchedEffect(state.storedDevices.size) {
-                    if (state.storedDevices.isNotEmpty() && state.phase == ConnectionPhase.STOPPED) {
+                // Auto-start foreground engine if a saved session already exists and App DND is OFF
+                LaunchedEffect(state.storedDevices.size, state.appDndEnabled) {
+                    if (state.storedDevices.isNotEmpty() &&
+                        state.phase == ConnectionPhase.STOPPED &&
+                        !state.appDndEnabled
+                    ) {
                         WaForegroundService.start(this@MainActivity, forceNewDevice = false)
                     }
                 }
@@ -261,6 +273,7 @@ class MainActivity : ComponentActivity() {
 
                                 Scaffold(
                                     containerColor = WaColors.Background,
+                                    contentWindowInsets = WindowInsets.safeDrawing,
                                     bottomBar = {
                                         WaBottomBar(
                                             currentTab = currentTab,
@@ -272,6 +285,7 @@ class MainActivity : ComponentActivity() {
                                         modifier = Modifier
                                             .fillMaxSize()
                                             .padding(innerPadding)
+                                            .imePadding()
                                             .graphicsLayer {
                                                 val p = tabProgress.value
                                                 alpha = 0.72f + (0.28f * p)
@@ -283,8 +297,27 @@ class MainActivity : ComponentActivity() {
                                                 MainTab.CHATS -> ChatsScreen(
                                                     activeChats = activeChats,
                                                     archivedChats = archivedChats,
+                                                    statusMessages = statusMessages,
+                                                    contacts = contacts,
                                                     syncState = state.syncState,
+                                                    appDndEnabled = state.appDndEnabled,
+                                                    hiddenChatJids = powerState.hiddenChatJids,
+                                                    vaultPinHash = powerState.vaultPinHash,
+                                                    onToggleAppDnd = { enabled -> WaClientManager.setAppDnd(enabled) },
+                                                    onToggleHideChat = { jid, hidden -> WaClientManager.setChatHidden(jid, hidden) },
+                                                    onSetVaultPin = { pin -> WaClientManager.setVaultPin(pin) },
                                                     onOpenChat = { jid -> activeChatJid = jid },
+                                                    onOpenQuickChat = { target ->
+                                                        scope.launch {
+                                                            val jid = repo.openOrCreateQuickChat(target)
+                                                            if (jid.isNotBlank()) activeChatJid = jid
+                                                        }
+                                                    },
+                                                    onQuickDialCall = { target, isVideo ->
+                                                        callController.placeCall(target, isVideo)
+                                                        currentTab = MainTab.CALLS
+                                                    },
+                                                    onDownloadStatusMedia = { msgId -> repo.downloadStatusMedia(msgId) },
                                                     onTogglePin = { jid, pin ->
                                                         scope.launch { repo.setChatPinned(jid, pin) }
                                                     },
@@ -386,8 +419,8 @@ class MainActivity : ComponentActivity() {
                         exit = slideOutVertically(tween(180)) { -it } + fadeOut(tween(160)),
                         modifier = Modifier
                             .align(Alignment.TopCenter)
-                            .statusBarsPadding()
-                            .padding(horizontal = 16.dp, vertical = 10.dp),
+                            .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Top + WindowInsetsSides.Horizontal))
+                            .padding(horizontal = WaDimens.ScreenHorizontal, vertical = 10.dp),
                     ) {
                         incomingCall?.let { call ->
                             IncomingCallOverlayBanner(
@@ -437,7 +470,7 @@ private fun IncomingCallOverlayBanner(
     Card(
         modifier = modifier.fillMaxWidth(),
         colors = CardDefaults.cardColors(containerColor = WaColors.SurfaceElevated),
-        border = BorderStroke(WaShapes.BorderWidth, WaColors.Primary),
+        border = BorderStroke(WaShapes.BorderWidth, WaColors.Primary.copy(alpha = 0.55f)),
         shape = RoundedCornerShape(WaShapes.CardRadius),
     ) {
         Column(
@@ -482,33 +515,27 @@ private fun IncomingCallOverlayBanner(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {
-                Button(
+                WaPrimaryButton(
+                    text = "Answer",
                     onClick = onAnswer,
                     modifier = Modifier.weight(1f),
-                    colors = ButtonDefaults.buttonColors(
-                        containerColor = WaColors.ButtonBackground,
-                        contentColor = WaColors.ButtonText,
-                    ),
-                    shape = RoundedCornerShape(WaShapes.ButtonRadius),
-                ) {
-                    Text("Answer")
-                }
-                OutlinedButton(
+                )
+                WaSecondaryButton(
+                    text = "+Music",
                     onClick = onAnswerWithMusic,
+                    textColor = WaColors.Primary,
+                    borderColor = WaColors.Primary.copy(alpha = 0.5f),
                     modifier = Modifier.weight(1f),
-                    border = BorderStroke(1.dp, WaColors.Primary.copy(alpha = 0.6f)),
-                    shape = RoundedCornerShape(WaShapes.ButtonRadius),
-                ) {
-                    Text("+Music", color = WaColors.Primary)
-                }
-                OutlinedButton(
+                )
+                WaSecondaryButton(
+                    text = "Decline",
+                    icon = Icons.Rounded.CallEnd,
+                    iconTint = WaColors.Danger,
+                    textColor = WaColors.Danger,
+                    borderColor = WaColors.Danger.copy(alpha = 0.5f),
                     onClick = onDecline,
                     modifier = Modifier.weight(1f),
-                    border = BorderStroke(1.dp, WaColors.Danger.copy(alpha = 0.6f)),
-                    shape = RoundedCornerShape(WaShapes.ButtonRadius),
-                ) {
-                    Icon(Icons.Rounded.CallEnd, contentDescription = null, tint = WaColors.Danger, modifier = Modifier.size(16.dp))
-                }
+                )
             }
         }
     }

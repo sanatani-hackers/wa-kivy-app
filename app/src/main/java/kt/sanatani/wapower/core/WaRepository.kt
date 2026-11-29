@@ -62,6 +62,7 @@ class WaRepository(
     val aiAssistant: AiAssistantFeature = AiAssistantFeature(),
     private val callControllerProvider: () -> CallController? = { null },
     private val onToggleAiChat: (String, Boolean) -> Unit = { _, _ -> },
+    private val onTogglePinLocal: (String, Boolean) -> Unit = { _, _ -> },
     private val onLog: (String) -> Unit,
 ) : DefaultLifecycleObserver {
 
@@ -101,6 +102,7 @@ class WaRepository(
 
     val activeChats: Flow<List<ChatListRow>> = db.chatDao().observeActiveChats()
     val archivedChats: Flow<List<ChatListRow>> = db.chatDao().observeArchivedChats()
+    val statusMessages: Flow<List<MessageEntity>> = db.messageDao().observeStatusMessages()
     val contacts: Flow<List<ContactEntity>> = db.contactDao().observeContacts()
     val chatCount: Flow<Int> = db.chatDao().observeCount()
     val messageCount: Flow<Int> = db.messageDao().observeCount()
@@ -123,6 +125,9 @@ class WaRepository(
 
     init {
         outboundQueue.start()
+        scope.launch {
+            runCatching { db.chatDao().deleteStatusBroadcastChat() }
+        }
         scope.launch(Dispatchers.Main) {
             ProcessLifecycleOwner.get().lifecycle.addObserver(this@WaRepository)
         }
@@ -484,7 +489,17 @@ class WaRepository(
         Result.success(msgId)
     }
 
-    suspend fun downloadMessageMedia(msgId: String): Result<String> = withContext(Dispatchers.IO) {
+    suspend fun downloadMessageMedia(msgId: String): Result<String> =
+        downloadMediaToDir(msgId = msgId, subdir = "media_cache", prefix = "dl_")
+
+    suspend fun downloadStatusMedia(msgId: String): Result<String> =
+        downloadMediaToDir(msgId = msgId, subdir = "status_vault", prefix = "st_")
+
+    private suspend fun downloadMediaToDir(
+        msgId: String,
+        subdir: String,
+        prefix: String,
+    ): Result<String> = withContext(Dispatchers.IO) {
         val row = db.messageDao().getById(msgId)
             ?: return@withContext Result.failure(IllegalStateException("Message not found"))
         if (row.mediaPath.isNotBlank() && File(row.mediaPath).exists()) {
@@ -502,10 +517,10 @@ class WaRepository(
         if (bytes.isEmpty()) {
             return@withContext Result.failure(IllegalStateException("Downloaded empty bytes"))
         }
-        val dir = File(appContext.filesDir, "media_cache").apply { mkdirs() }
+        val dir = File(appContext.filesDir, subdir).apply { mkdirs() }
         val ext = MessagePayloadExtractor.extForMedia(row.msgType, row.mediaMime)
         val safeId = msgId.filter { it.isLetterOrDigit() || it == '-' || it == '_' }.take(64)
-        val out = File(dir, "dl_$safeId$ext")
+        val out = File(dir, "$prefix$safeId$ext")
         out.writeBytes(bytes)
         db.messageDao().updateMediaPath(msgId, out.absolutePath, row.mediaMime)
         Result.success(out.absolutePath)
@@ -513,10 +528,24 @@ class WaRepository(
 
     suspend fun setChatPinned(chatJidRaw: String, pinned: Boolean) {
         val jid = normalizeJid(chatJidRaw)
+        onTogglePinLocal(jid, pinned)
         db.chatDao().setPinned(jid, pinned)
         if (NeonizeBridge.isConnected(sessionUuid)) {
-            NeonizeBridge.putPinned(sessionUuid, jid, pinned)
+            runCatching { NeonizeBridge.putPinned(sessionUuid, jid, pinned) }
         }
+    }
+
+    suspend fun openOrCreateQuickChat(phoneOrJid: String): String {
+        val jid = WaDisplayFormatter.phoneToChatJid(phoneOrJid)
+        if (jid.isBlank()) return ""
+        if (db.chatDao().getByJid(jid) == null) {
+            db.chatDao().upsertChat(
+                jidRaw = jid,
+                isGroup = jid.endsWith("@g.us"),
+                lastTs = System.currentTimeMillis() / 1000L,
+            )
+        }
+        return jid
     }
 
     suspend fun setChatArchived(chatJidRaw: String, archived: Boolean) {
@@ -745,6 +774,10 @@ class WaRepository(
                 }
             }
 
+            val existingChat = db.chatDao().getByJid(chatJid)
+            val pinnedFinal = (existingChat?.pinned == true) ||
+                (chatJid in powerState.value.pinnedChatJids) ||
+                (conv.pinned > 0)
             db.chatDao().upsertChat(
                 jidRaw = chatJid,
                 name = convName.ifBlank { null },
@@ -754,7 +787,7 @@ class WaRepository(
                 lastTs = maxOf(lastTs, convLastTs),
                 unreadCount = conv.unreadCount,
                 mutedUntil = MessagePayloadExtractor.normalizeTimestampSec(conv.muteEndTime),
-                pinned = conv.pinned > 0,
+                pinned = pinnedFinal,
                 archived = conv.archived,
             )
         }
@@ -779,6 +812,13 @@ class WaRepository(
         if (pnJid.isNotBlank() && pnJid != jid) {
             db.contactDao().upsertContact(jidRaw = pnJid, phone = phone, fullName = bestName)
         }
+        if (bestName.isNotBlank()) {
+            db.chatDao().getByJid(jid)?.let { existingChat ->
+                if (existingChat.name.isBlank()) {
+                    db.chatDao().upsertChat(jidRaw = jid, name = bestName)
+                }
+            }
+        }
     }
 
     private suspend fun handlePushNameEvent(payload: ByteArray) {
@@ -797,6 +837,8 @@ class WaRepository(
         val src = info.messageSource
         val chatId = NeonizeBridge.jidToString(src.chat)
         val senderId = NeonizeBridge.jidToString(src.sender)
+        val senderAltJid = if (src.hasSenderAlt()) NeonizeBridge.jidToString(src.senderAlt) else ""
+        val recipientAltJid = if (src.hasRecipientAlt()) NeonizeBridge.jidToString(src.recipientAlt) else ""
         val fromMe = src.isFromMe
         val isGroup = src.isGroup
         val msgId = info.id
@@ -804,11 +846,14 @@ class WaRepository(
             .takeIf { it > 0 } ?: (System.currentTimeMillis() / 1000L)
         val pushName = info.pushname.trim()
 
+        linkAltJidIfNeeded(chatId, if (fromMe) recipientAltJid else senderAltJid)
+        linkAltJidIfNeeded(senderId, senderAltJid)
+
         if (pushName.isNotBlank() && !fromMe) {
             if (senderId.isNotBlank()) {
                 db.contactDao().upsertContact(jidRaw = senderId, pushName = pushName)
             }
-            if (!isGroup && chatId.isNotBlank() && chatId != senderId) {
+            if (!isGroup && !WaDisplayFormatter.isStatusBroadcast(chatId) && chatId.isNotBlank() && chatId != senderId) {
                 db.contactDao().upsertContact(jidRaw = chatId, pushName = pushName)
             }
         }
@@ -848,6 +893,38 @@ class WaRepository(
 
         val extracted = MessagePayloadExtractor.extractPayload(m) ?: return
         if (msgId.isBlank() || chatId.isBlank()) return
+
+        // Route status@broadcast exclusively into Status Auto-Vault (passive local download, never markRead)
+        if (WaDisplayFormatter.isStatusBroadcast(chatId)) {
+            val posterJid = if (senderId.endsWith("@lid") && senderAltJid.endsWith("@s.whatsapp.net")) {
+                senderAltJid
+            } else {
+                senderId.ifBlank { chatId }
+            }
+            if (pushName.isNotBlank() && posterJid.isNotBlank()) {
+                db.contactDao().upsertContact(jidRaw = posterJid, pushName = pushName)
+            }
+            val savedStatusPath = saveStatusMediaPassive(msgId, extracted)
+            db.messageDao().upsertMessage(
+                MessageEntity(
+                    id = msgId,
+                    chatId = "status@broadcast",
+                    senderId = posterJid,
+                    fromMe = fromMe,
+                    ts = tsVal,
+                    msgType = extracted.msgType,
+                    body = extracted.body,
+                    mediaPath = savedStatusPath,
+                    mediaMime = extracted.mediaMime,
+                    quotedId = extracted.quotedId,
+                    receiptStatus = "ghost_saved",
+                    isViewOnce = extracted.isViewOnce,
+                    rawJson = serializeMediaRaw(extracted.mediaProto),
+                )
+            )
+            onLog("Status Auto-Vault saved ${extracted.msgType} from ${WaDisplayFormatter.resolveDisplayName(pushName, posterJid)}")
+            return
+        }
 
         var mediaPath = ""
         if (extracted.isViewOnce && extracted.mediaProto != null) {
@@ -1077,6 +1154,46 @@ class WaRepository(
         if (sentBotReplyTexts.size > 200) sentBotReplyTexts.clear()
         sentBotReplyTexts.add(clean)
         sendTextMessage(chatId, clean, quotedId = quotedId)
+    }
+
+    private suspend fun linkAltJidIfNeeded(primaryJidRaw: String, altJidRaw: String) {
+        val primary = normalizeJid(primaryJidRaw)
+        val alt = normalizeJid(altJidRaw)
+        if (!primary.endsWith("@lid") || !alt.endsWith("@s.whatsapp.net")) return
+        val phone = alt.substringBefore('@').filter { it.isDigit() }
+        if (phone.length < 7) return
+        val altContact = db.contactDao().getByJid(alt)
+        val resolvedName = altContact?.fullName?.ifBlank { altContact.pushName }.orEmpty()
+        db.contactDao().upsertContact(
+            jidRaw = primary,
+            phone = phone,
+            fullName = altContact?.fullName.orEmpty(),
+            pushName = altContact?.pushName.orEmpty(),
+            avatarPath = altContact?.avatarPath.orEmpty(),
+        )
+        if (resolvedName.isNotBlank()) {
+            db.chatDao().getByJid(primary)?.let { ch ->
+                if (ch.name.isBlank()) {
+                    db.chatDao().upsertChat(jidRaw = primary, name = resolvedName)
+                }
+            }
+        }
+    }
+
+    private fun saveStatusMediaPassive(msgId: String, payload: ExtractedMessagePayload): String {
+        val proto = payload.mediaProto ?: return ""
+        val bytes = NeonizeBridge.downloadAny(sessionUuid, proto).getOrNull() ?: return ""
+        if (bytes.isEmpty()) return ""
+        return runCatching {
+            val dir = File(appContext.filesDir, "status_vault").apply { mkdirs() }
+            val ext = MessagePayloadExtractor.extForMedia(payload.msgType, payload.mediaMime, payload.fileName)
+            val safeId = msgId.filter { it.isLetterOrDigit() || it == '-' || it == '_' }
+                .take(64)
+                .ifBlank { UUID.randomUUID().toString().take(12) }
+            val out = File(dir, "st_$safeId$ext")
+            out.writeBytes(bytes)
+            out.absolutePath
+        }.getOrDefault("")
     }
 
     private fun serializeMediaRaw(mediaProto: E2EMessage?): String {

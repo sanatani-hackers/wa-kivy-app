@@ -171,14 +171,14 @@ fun ContactsScreen(
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis,
                                 )
-                                Row(horizontalArrangement = Arrangement.spacedBy(2.dp)) {
-                                    IconButton(onClick = { onOpenChat(res.jid) }, modifier = Modifier.size(36.dp)) {
+                                Row(horizontalArrangement = Arrangement.spacedBy(0.dp)) {
+                                    IconButton(onClick = { onOpenChat(res.jid) }) {
                                         Icon(Icons.Rounded.ChatBubbleOutline, contentDescription = "Chat", tint = WaColors.Primary, modifier = Modifier.size(18.dp))
                                     }
-                                    IconButton(onClick = { onPlaceCall(res.jid, false) }, modifier = Modifier.size(36.dp)) {
+                                    IconButton(onClick = { onPlaceCall(res.jid, false) }) {
                                         Icon(Icons.Rounded.Call, contentDescription = "Voice call", tint = WaColors.TextSecondary, modifier = Modifier.size(18.dp))
                                     }
-                                    IconButton(onClick = { onPlaceCall(res.jid, true) }, modifier = Modifier.size(36.dp)) {
+                                    IconButton(onClick = { onPlaceCall(res.jid, true) }) {
                                         Icon(Icons.Rounded.Videocam, contentDescription = "Video call", tint = WaColors.TextSecondary, modifier = Modifier.size(18.dp))
                                     }
                                 }
@@ -274,10 +274,9 @@ fun ContactsScreen(
                                 )
                             }
                             Row(
-                                horizontalArrangement = Arrangement.spacedBy(2.dp),
                                 verticalAlignment = Alignment.CenterVertically,
                             ) {
-                                IconButton(onClick = { onOpenChat(contact.jid) }, modifier = Modifier.size(36.dp)) {
+                                IconButton(onClick = { onOpenChat(contact.jid) }) {
                                     Icon(
                                         Icons.Rounded.ChatBubbleOutline,
                                         contentDescription = "Open chat",
@@ -286,7 +285,7 @@ fun ContactsScreen(
                                     )
                                 }
                                 if (!isGroup) {
-                                    IconButton(onClick = { onPlaceCall(contact.jid, false) }, modifier = Modifier.size(36.dp)) {
+                                    IconButton(onClick = { onPlaceCall(contact.jid, false) }) {
                                         Icon(
                                             Icons.Rounded.Call,
                                             contentDescription = "Voice call",
@@ -294,7 +293,7 @@ fun ContactsScreen(
                                             modifier = Modifier.size(18.dp),
                                         )
                                     }
-                                    IconButton(onClick = { onPlaceCall(contact.jid, true) }, modifier = Modifier.size(36.dp)) {
+                                    IconButton(onClick = { onPlaceCall(contact.jid, true) }) {
                                         Icon(
                                             Icons.Rounded.Videocam,
                                             contentDescription = "Video call",

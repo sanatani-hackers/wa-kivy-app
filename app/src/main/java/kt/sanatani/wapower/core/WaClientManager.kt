@@ -65,6 +65,7 @@ data class WaUiState(
     val messageCount: Int = 0,
     val contactCount: Int = 0,
     val ghostConfig: GhostConfig = GhostConfig(),
+    val appDndEnabled: Boolean = false,
     val logs: List<String> = emptyList(),
     val lastError: String? = null,
 )
@@ -126,6 +127,9 @@ object WaClientManager {
                             cur.copy(autoReplyChats = next)
                         }
                     },
+                    onTogglePinLocal = { chatJid, pinned ->
+                        scope.launch { powerStore?.setChatPinnedLocal(chatJid, pinned) }
+                    },
                     onLog = { msg -> appendLog(msg) },
                 )
             }
@@ -147,6 +151,7 @@ object WaClientManager {
         scope.launch {
             powerStore?.state?.collect { pState ->
                 _powerState.value = pState
+                _state.update { it.copy(appDndEnabled = pState.appDndEnabled) }
             }
         }
         scope.launch {
@@ -177,6 +182,10 @@ object WaClientManager {
             if (neonizeJob?.isActive == true) {
                 appendLog("Engine already running")
                 return
+            }
+            if (_powerState.value.appDndEnabled) {
+                scope.launch { powerStore?.setAppDnd(false) }
+                _state.update { it.copy(appDndEnabled = false) }
             }
             startEventCollector()
             val path = dbPath()
@@ -367,6 +376,38 @@ object WaClientManager {
 
     fun updateResponder(transform: (AutoResponderConfig) -> AutoResponderConfig) {
         scope.launch { powerStore?.updateResponder(transform) }
+    }
+
+    fun setAppDnd(enabled: Boolean) {
+        val ctx = appContext ?: return
+        scope.launch {
+            powerStore?.setAppDnd(enabled)
+            _state.update { it.copy(appDndEnabled = enabled) }
+            if (enabled) {
+                appendLog("App-Only DND enabled: disconnecting WhatsApp WebSocket (device internet active)")
+                stopEngineAndWait()
+                runCatching { WaForegroundService.stop(ctx) }
+            } else {
+                appendLog("App-Only DND disabled: reconnecting WhatsApp WebSocket")
+                runCatching { WaForegroundService.start(ctx, forceNewDevice = false) }
+                    .onFailure { startEngine(forceNewDevice = false) }
+            }
+        }
+    }
+
+    fun setChatHidden(chatJid: String, hidden: Boolean) {
+        val clean = kt.sanatani.wapower.db.normalizeJid(chatJid)
+        scope.launch {
+            powerStore?.setChatHidden(clean, hidden)
+            appendLog(if (hidden) "Moved chat $clean to Hidden Vault" else "Removed chat $clean from Hidden Vault")
+        }
+    }
+
+    fun setVaultPin(pin: String) {
+        scope.launch {
+            powerStore?.setVaultPinHash(WaDisplayFormatter.hashVaultPin(pin))
+            appendLog("Updated Hidden Vault PIN")
+        }
     }
 
     suspend fun testAiPrompt(prompt: String): Result<String> = withContext(Dispatchers.IO) {

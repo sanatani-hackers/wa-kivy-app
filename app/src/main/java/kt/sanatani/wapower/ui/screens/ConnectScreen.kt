@@ -14,11 +14,14 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
@@ -83,8 +86,10 @@ import kt.sanatani.wapower.core.GhostConfig
 import kt.sanatani.wapower.core.SyncState
 import kt.sanatani.wapower.core.WaUiState
 import kt.sanatani.wapower.ui.components.WaAnimatedSection
+import kt.sanatani.wapower.ui.components.WaLabeledInput
 import kt.sanatani.wapower.ui.components.WaPrimaryButton
 import kt.sanatani.wapower.ui.components.WaPulseDot
+import kt.sanatani.wapower.ui.components.WaSearchBar
 import kt.sanatani.wapower.ui.components.WaSecondaryButton
 import kt.sanatani.wapower.ui.components.WaSectionCard
 import kt.sanatani.wapower.ui.components.WaSwitchRow
@@ -127,11 +132,13 @@ fun ConnectScreen(
 
     Scaffold(
         containerColor = WaColors.Background,
+        contentWindowInsets = WindowInsets.safeDrawing,
     ) { innerPadding ->
         Column(
             modifier = Modifier
                 .fillMaxSize()
                 .padding(innerPadding)
+                .imePadding()
                 .verticalScroll(rememberScrollState())
                 .padding(horizontal = WaDimens.ScreenHorizontal, vertical = 14.dp),
             verticalArrangement = Arrangement.spacedBy(WaDimens.SectionGap),
@@ -202,8 +209,7 @@ private fun HeaderBanner(state: WaUiState) {
                 modifier = Modifier
                     .size(40.dp)
                     .clip(RoundedCornerShape(WaShapes.InputRadius))
-                    .background(WaColors.SurfaceElevated)
-                    .border(WaShapes.BorderWidth, WaColors.CardBorder, RoundedCornerShape(WaShapes.InputRadius)),
+                    .background(WaColors.SurfaceElevated),
                 contentAlignment = Alignment.Center,
             ) {
                 Icon(
@@ -279,7 +285,6 @@ private fun StatusCard(
 
     Card(
         colors = CardDefaults.cardColors(containerColor = WaColors.CardBackground),
-        border = BorderStroke(WaShapes.BorderWidth, WaColors.CardBorder),
         shape = RoundedCornerShape(WaShapes.CardRadius),
     ) {
         Column(
@@ -410,7 +415,6 @@ private fun PairingCard(
 ) {
     Card(
         colors = CardDefaults.cardColors(containerColor = WaColors.CardBackground),
-        border = BorderStroke(WaShapes.BorderWidth, WaColors.CardBorder),
         shape = RoundedCornerShape(WaShapes.CardRadius),
     ) {
         Column(modifier = Modifier.fillMaxWidth()) {
@@ -464,16 +468,12 @@ private fun PairingCard(
                         )
                     }
 
-                    OutlinedTextField(
+                    WaLabeledInput(
                         value = phoneInput,
                         onValueChange = onPhoneInputChange,
-                        modifier = Modifier.fillMaxWidth(),
-                        singleLine = true,
-                        label = { Text("WhatsApp number") },
-                        placeholder = { Text("919876543210") },
+                        label = "WhatsApp number",
+                        placeholder = "919876543210",
                         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Phone),
-                        shape = RoundedCornerShape(WaShapes.InputRadius),
-                        colors = waTextFieldColors(),
                     )
 
                     WaPrimaryButton(
@@ -494,9 +494,8 @@ private fun PairingCard(
 
                     if (!state.pairingCode.isNullOrBlank()) {
                         Surface(
-                            color = WaColors.SurfaceVariant,
+                            color = WaColors.InputBackground,
                             shape = RoundedCornerShape(WaShapes.InputRadius),
-                            border = BorderStroke(WaShapes.BorderWidth, WaColors.CardBorder),
                             modifier = Modifier.fillMaxWidth(),
                         ) {
                             Row(
@@ -579,8 +578,7 @@ private fun PairingCard(
                                 modifier = Modifier
                                     .size(224.dp)
                                     .clip(RoundedCornerShape(WaShapes.InputRadius))
-                                    .background(WaColors.SurfaceVariant)
-                                    .border(WaShapes.BorderWidth, WaColors.CardBorder, RoundedCornerShape(WaShapes.InputRadius)),
+                                    .background(WaColors.InputBackground),
                                 contentAlignment = Alignment.Center,
                             ) {
                                 Column(
@@ -649,9 +647,8 @@ private fun SyncAndGhostPanel(
         }
 
         Surface(
-            color = WaColors.SurfaceVariant,
+            color = WaColors.InputBackground,
             shape = RoundedCornerShape(WaShapes.InputRadius),
-            border = BorderStroke(WaShapes.BorderWidth, WaColors.Divider),
             modifier = Modifier.fillMaxWidth(),
         ) {
             Row(

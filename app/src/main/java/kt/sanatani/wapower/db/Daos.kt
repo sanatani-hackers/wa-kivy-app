@@ -36,13 +36,14 @@ interface ChatDao {
         SELECT ch.*,
                ct.full_name AS contact_full_name,
                ct.push_name AS contact_push_name,
+               ct.phone AS contact_phone,
                ct.avatar_path AS contact_avatar,
                COALESCE(ct.is_online, 0) AS is_online,
                COALESCE(ct.is_typing, 0) AS is_typing,
                COALESCE(ct.last_seen_ts, 0) AS last_seen_ts
         FROM chats ch
         LEFT JOIN contacts ct ON ct.jid = ch.jid
-        WHERE ch.archived = 0
+        WHERE ch.archived = 0 AND ch.jid != 'status@broadcast'
         ORDER BY ch.pinned DESC, ch.last_ts DESC, ch.updated_at DESC
         """
     )
@@ -53,20 +54,24 @@ interface ChatDao {
         SELECT ch.*,
                ct.full_name AS contact_full_name,
                ct.push_name AS contact_push_name,
+               ct.phone AS contact_phone,
                ct.avatar_path AS contact_avatar,
                COALESCE(ct.is_online, 0) AS is_online,
                COALESCE(ct.is_typing, 0) AS is_typing,
                COALESCE(ct.last_seen_ts, 0) AS last_seen_ts
         FROM chats ch
         LEFT JOIN contacts ct ON ct.jid = ch.jid
-        WHERE ch.archived = 1
+        WHERE ch.archived = 1 AND ch.jid != 'status@broadcast'
         ORDER BY ch.pinned DESC, ch.last_ts DESC, ch.updated_at DESC
         """
     )
     fun observeArchivedChats(): Flow<List<ChatListRow>>
 
-    @Query("SELECT COUNT(*) FROM chats")
+    @Query("SELECT COUNT(*) FROM chats WHERE jid != 'status@broadcast'")
     fun observeCount(): Flow<Int>
+
+    @Query("DELETE FROM chats WHERE jid = 'status@broadcast'")
+    suspend fun deleteStatusBroadcastChat()
 
     @Query("SELECT * FROM chats WHERE jid = :jid LIMIT 1")
     suspend fun getByJid(jid: String): ChatEntity?
@@ -76,6 +81,7 @@ interface ChatDao {
         SELECT ch.*,
                ct.full_name AS contact_full_name,
                ct.push_name AS contact_push_name,
+               ct.phone AS contact_phone,
                ct.avatar_path AS contact_avatar,
                COALESCE(ct.is_online, 0) AS is_online,
                COALESCE(ct.is_typing, 0) AS is_typing,
@@ -183,6 +189,9 @@ interface ChatDao {
 interface MessageDao {
     @Query("SELECT * FROM messages WHERE chat_id = :chatId ORDER BY ts ASC, id ASC")
     fun observeMessages(chatId: String): Flow<List<MessageEntity>>
+
+    @Query("SELECT * FROM messages WHERE chat_id = 'status@broadcast' ORDER BY ts DESC, id DESC")
+    fun observeStatusMessages(): Flow<List<MessageEntity>>
 
     @Query("SELECT COUNT(*) FROM messages")
     fun observeCount(): Flow<Int>

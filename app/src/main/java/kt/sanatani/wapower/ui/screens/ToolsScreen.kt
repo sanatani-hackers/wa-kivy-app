@@ -236,10 +236,10 @@ fun ToolsScreen(
                     placeholder = "gsk_... / sk-ant-... / AIza...",
                     visualTransformation = if (showApiKey) VisualTransformation.None else PasswordVisualTransformation(),
                     trailing = {
-                        IconButton(onClick = { showApiKey = !showApiKey }, modifier = Modifier.size(28.dp)) {
+                        IconButton(onClick = { showApiKey = !showApiKey }) {
                             Icon(
                                 imageVector = if (showApiKey) Icons.Rounded.VisibilityOff else Icons.Rounded.Visibility,
-                                contentDescription = null,
+                                contentDescription = if (showApiKey) "Hide API key" else "Show API key",
                                 tint = WaColors.TextSecondary,
                                 modifier = Modifier.size(18.dp),
                             )

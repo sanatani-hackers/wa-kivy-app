@@ -2,10 +2,10 @@
 <resources>
     <style name="Theme.WApower" parent="android:Theme.Material.NoActionBar">
         <item name="android:windowBackground">@color/obsidian_bg</item>
-        <item name="android:statusBarColor">@color/obsidian_bg</item>
-        <item name="android:navigationBarColor">@color/obsidian_nav</item>
+        <item name="android:statusBarColor">@android:color/transparent</item>
+        <item name="android:navigationBarColor">@android:color/transparent</item>
     </style>
 
     <color name="obsidian_bg">#000000</color>
-    <color name="obsidian_nav">#080808</color>
+    <color name="obsidian_nav">#0A0B0D</color>
 </resources>

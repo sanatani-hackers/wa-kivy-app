@@ -146,17 +146,20 @@ data class ChatListRow(
     @Embedded val chat: ChatEntity,
     @ColumnInfo(name = "contact_full_name") val contactFullName: String? = null,
     @ColumnInfo(name = "contact_push_name") val contactPushName: String? = null,
+    @ColumnInfo(name = "contact_phone") val contactPhone: String? = null,
     @ColumnInfo(name = "contact_avatar") val contactAvatar: String? = null,
     @ColumnInfo(name = "is_online") val isOnline: Boolean = false,
     @ColumnInfo(name = "is_typing") val isTyping: Boolean = false,
     @ColumnInfo(name = "last_seen_ts") val lastSeenTs: Long = 0L,
 ) {
     val displayName: String
-        get() = chat.name.ifBlank {
-            contactFullName?.takeIf { it.isNotBlank() }
-                ?: contactPushName?.takeIf { it.isNotBlank() }
-                ?: chat.jid
-        }
+        get() = kt.sanatani.wapower.core.WaDisplayFormatter.resolveDisplayName(
+            rawName = chat.name,
+            jid = chat.jid,
+            contactFullName = contactFullName,
+            contactPushName = contactPushName,
+            contactPhone = contactPhone,
+        )
 
     val resolvedAvatar: String
         get() = chat.avatarPath.ifBlank { contactAvatar.orEmpty() }

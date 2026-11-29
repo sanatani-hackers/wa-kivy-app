@@ -36,11 +36,12 @@ import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.SkipNext
 import androidx.compose.material.icons.rounded.Stop
 import androidx.compose.material.icons.rounded.Videocam
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -387,8 +388,8 @@ fun CallsScreen(
                         overflow = TextOverflow.Ellipsis,
                         modifier = Modifier.weight(1f),
                     )
-                    IconButton(onClick = { onRemoveQueued(item.uid) }, modifier = Modifier.size(28.dp)) {
-                        Icon(Icons.Rounded.Close, contentDescription = "Remove", tint = WaColors.TextMuted, modifier = Modifier.size(16.dp))
+                    IconButton(onClick = { onRemoveQueued(item.uid) }) {
+                        Icon(Icons.Rounded.Close, contentDescription = "Remove", tint = WaColors.TextMuted, modifier = Modifier.size(18.dp))
                     }
                 }
             }
@@ -521,44 +522,44 @@ private fun ActiveCallCard(
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 if (call.audioState == "playing") {
-                    OutlinedButton(
+                    Button(
                         onClick = onPause,
                         modifier = Modifier.size(WaDimens.ButtonHeight),
                         contentPadding = PaddingValues(0.dp),
-                        border = BorderStroke(WaShapes.BorderWidth, WaColors.CardBorder),
+                        colors = ButtonDefaults.buttonColors(containerColor = WaColors.Surface, contentColor = WaColors.TextPrimary),
                         shape = RoundedCornerShape(WaShapes.ButtonRadius),
                     ) {
-                        Icon(Icons.Rounded.Pause, contentDescription = "Pause", tint = WaColors.TextPrimary, modifier = Modifier.size(18.dp))
+                        Icon(Icons.Rounded.Pause, contentDescription = "Pause", modifier = Modifier.size(18.dp))
                     }
                 } else if (call.audioState == "paused") {
-                    OutlinedButton(
+                    Button(
                         onClick = onResume,
                         modifier = Modifier.size(WaDimens.ButtonHeight),
                         contentPadding = PaddingValues(0.dp),
-                        border = BorderStroke(WaShapes.BorderWidth, WaColors.CardBorder),
+                        colors = ButtonDefaults.buttonColors(containerColor = WaColors.Surface, contentColor = WaColors.Primary),
                         shape = RoundedCornerShape(WaShapes.ButtonRadius),
                     ) {
-                        Icon(Icons.Rounded.PlayArrow, contentDescription = "Resume", tint = WaColors.Primary, modifier = Modifier.size(18.dp))
+                        Icon(Icons.Rounded.PlayArrow, contentDescription = "Resume", modifier = Modifier.size(18.dp))
                     }
                 }
                 if (call.audioState != "idle") {
-                    OutlinedButton(
+                    Button(
                         onClick = onStop,
                         modifier = Modifier.size(WaDimens.ButtonHeight),
                         contentPadding = PaddingValues(0.dp),
-                        border = BorderStroke(WaShapes.BorderWidth, WaColors.CardBorder),
+                        colors = ButtonDefaults.buttonColors(containerColor = WaColors.Surface, contentColor = WaColors.TextSecondary),
                         shape = RoundedCornerShape(WaShapes.ButtonRadius),
                     ) {
-                        Icon(Icons.Rounded.Stop, contentDescription = "Stop media", tint = WaColors.TextSecondary, modifier = Modifier.size(18.dp))
+                        Icon(Icons.Rounded.Stop, contentDescription = "Stop media", modifier = Modifier.size(18.dp))
                     }
-                    OutlinedButton(
+                    Button(
                         onClick = onSkip,
                         modifier = Modifier.size(WaDimens.ButtonHeight),
                         contentPadding = PaddingValues(0.dp),
-                        border = BorderStroke(WaShapes.BorderWidth, WaColors.CardBorder),
+                        colors = ButtonDefaults.buttonColors(containerColor = WaColors.Surface, contentColor = WaColors.TextSecondary),
                         shape = RoundedCornerShape(WaShapes.ButtonRadius),
                     ) {
-                        Icon(Icons.Rounded.SkipNext, contentDescription = "Skip", tint = WaColors.TextSecondary, modifier = Modifier.size(18.dp))
+                        Icon(Icons.Rounded.SkipNext, contentDescription = "Skip", modifier = Modifier.size(18.dp))
                     }
                 }
                 Spacer(Modifier.weight(1f))
@@ -604,13 +605,13 @@ private fun ActiveCallCard(
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 listOf("👍", "❤️", "😂", "🔥").forEach { emoji ->
-                    OutlinedButton(
+                    Button(
                         onClick = { onReact(emoji) },
                         modifier = Modifier
                             .weight(1f)
                             .height(WaDimens.ButtonHeight),
                         contentPadding = PaddingValues(0.dp),
-                        border = BorderStroke(WaShapes.BorderWidth, WaColors.CardBorder),
+                        colors = ButtonDefaults.buttonColors(containerColor = WaColors.Surface, contentColor = WaColors.TextPrimary),
                         shape = RoundedCornerShape(WaShapes.ButtonRadius),
                     ) {
                         Text(emoji)

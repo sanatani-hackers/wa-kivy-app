@@ -81,6 +81,10 @@ data class PowerToolsState(
     val ai: AiConfig = AiConfig(),
     val callGuard: CallGuardConfig = CallGuardConfig(),
     val responder: AutoResponderConfig = AutoResponderConfig(),
+    val appDndEnabled: Boolean = false,
+    val hiddenChatJids: Set<String> = emptySet(),
+    val pinnedChatJids: Set<String> = emptySet(),
+    val vaultPinHash: String = "",
 )
 
 class PowerSettingsStore(context: Context) {
@@ -124,6 +128,10 @@ class PowerSettingsStore(context: Context) {
                 autoReplyEnabled = prefs[K_AR_ENABLED] ?: false,
                 rules = decodeRules(prefs[K_AR_RULES_JSON]),
             ),
+            appDndEnabled = prefs[K_APP_DND] ?: false,
+            hiddenChatJids = decodeStringList(prefs[K_HIDDEN_CHATS_JSON]).toSet(),
+            pinnedChatJids = decodeStringList(prefs[K_PINNED_CHATS_JSON]).toSet(),
+            vaultPinHash = prefs[K_VAULT_PIN_HASH].orEmpty(),
         )
     }
 
@@ -218,7 +226,39 @@ class PowerSettingsStore(context: Context) {
         }
     }
 
+    suspend fun setAppDnd(enabled: Boolean) {
+        store.edit { prefs -> prefs[K_APP_DND] = enabled }
+    }
+
+    suspend fun setChatHidden(chatJid: String, hidden: Boolean) {
+        val clean = chatJid.trim()
+        if (clean.isEmpty()) return
+        store.edit { prefs ->
+            val cur = decodeStringList(prefs[K_HIDDEN_CHATS_JSON]).toMutableSet()
+            if (hidden) cur.add(clean) else cur.remove(clean)
+            prefs[K_HIDDEN_CHATS_JSON] = encodeStringList(cur.toList())
+        }
+    }
+
+    suspend fun setChatPinnedLocal(chatJid: String, pinned: Boolean) {
+        val clean = chatJid.trim()
+        if (clean.isEmpty()) return
+        store.edit { prefs ->
+            val cur = decodeStringList(prefs[K_PINNED_CHATS_JSON]).toMutableSet()
+            if (pinned) cur.add(clean) else cur.remove(clean)
+            prefs[K_PINNED_CHATS_JSON] = encodeStringList(cur.toList())
+        }
+    }
+
+    suspend fun setVaultPinHash(hash: String) {
+        store.edit { prefs -> prefs[K_VAULT_PIN_HASH] = hash }
+    }
+
     companion object {
+        private val K_APP_DND = booleanPreferencesKey("app_dnd_enabled")
+        private val K_HIDDEN_CHATS_JSON = stringPreferencesKey("hidden_chats_json")
+        private val K_PINNED_CHATS_JSON = stringPreferencesKey("pinned_chats_json")
+        private val K_VAULT_PIN_HASH = stringPreferencesKey("vault_pin_hash")
         private val K_ANTI_DELETE = booleanPreferencesKey("anti_delete_enabled")
         private val K_ANTI_DELETE_NOTIFY = booleanPreferencesKey("anti_delete_notify")
         private val K_ANTI_VIEW_ONCE = booleanPreferencesKey("anti_view_once_enabled")

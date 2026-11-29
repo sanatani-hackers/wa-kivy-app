@@ -14,45 +14,50 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 
 /**
- * Obsidian Imperial — Luxury Hacker dark palette & craft tokens.
+ * AMOLED Obsidian & Warm Gold tonal design tokens.
+ * Uses clean tonal surface hierarchy (#000000 -> #111214 -> #1A1C1F) instead of nested borders.
  */
 object WaColors {
     val Background = Color(0xFF000000)
-    val BackgroundSecondary = Color(0xFF080808)
-    val Surface = Color(0xFF101010)
-    val SurfaceVariant = Color(0xFF15130F)
-    val SurfaceElevated = Color(0xFF1D1A14)
+    val BackgroundSecondary = Color(0xFF0A0B0D)
+    val Surface = Color(0xFF111214)
+    val SurfaceVariant = Color(0xFF16181C)
+    val SurfaceElevated = Color(0xFF1A1C1F)
 
-    val CardBackground = Color(0xFF12110F)
-    val CardBorder = Color(0xFF30291E)
+    val CardBackground = Color(0xFF111214)
+    val CardBorder = Color(0xFF1F2227)
 
-    val Primary = Color(0xFFD6B56D)
-    val PrimaryLight = Color(0xFFE8D5A8)
-    val PrimaryDark = Color(0xFFA88950)
-    val Secondary = Color(0xFFB58A45)
-    val Accent = Color(0xFFC5A66B)
+    val Primary = Color(0xFFE5C17B)
+    val PrimaryLight = Color(0xFFF3DAA2)
+    val PrimaryDark = Color(0xFFB89655)
+    val Secondary = Color(0xFFC9A45E)
+    val Accent = Color(0xFFE5C17B)
 
-    val ButtonBackground = Color(0xFFD6B56D)
-    val ButtonText = Color(0xFF100E09)
+    val ButtonBackground = Color(0xFFE5C17B)
+    val ButtonText = Color(0xFF14110B)
 
-    val InputBackground = Color(0xFF101010)
-    val InputBorder = Color(0xFF51432A)
+    val InputBackground = Color(0xFF1A1C1F)
+    val InputBorder = Color(0xFF2B2E35)
 
-    val NavbarBackground = Color(0xFF080808)
-    val NavbarSelected = Color(0xFFD6B56D)
-    val NavbarUnselected = Color(0xFF786F60)
+    // Message bubble surface tokens
+    val OutgoingBubble = Color(0xFF241F16)
+    val IncomingBubble = Color(0xFF141517)
 
-    val Border = Color(0xFF393124)
-    val Divider = Color(0xFF292319)
+    val NavbarBackground = Color(0xFF0A0B0D)
+    val NavbarSelected = Color(0xFFE5C17B)
+    val NavbarUnselected = Color(0xFF7B808A)
 
-    val TextPrimary = Color(0xFFF2EBDD)
-    val TextSecondary = Color(0xFFA69B88)
-    val TextMuted = Color(0xFF786F60)
+    val Border = Color(0xFF23262C)
+    val Divider = Color(0xFF1A1C20)
 
-    val Success = Color(0xFFB5A078)
-    val Warning = Color(0xFFE0B65C)
-    val Danger = Color(0xFFD95B55)
-    val Info = Color(0xFF9CABB8)
+    val TextPrimary = Color(0xFFF4F1EA)
+    val TextSecondary = Color(0xFFA0A5AF)
+    val TextMuted = Color(0xFF6E737D)
+
+    val Success = Color(0xFF7EC89B)
+    val Warning = Color(0xFFE5C17B)
+    val Danger = Color(0xFFE0645E)
+    val Info = Color(0xFF8AB4D8)
 
     // Semantic aliases
     val Stroke = Border
@@ -63,25 +68,26 @@ object WaColors {
 }
 
 object WaShapes {
-    val ButtonRadius = 12.dp
-    val CardRadius = 14.dp
-    val InputRadius = 10.dp
+    val ButtonRadius = 14.dp
+    val CardRadius = 16.dp
+    val InputRadius = 12.dp
+    val PillRadius = 24.dp
     val BorderWidth = 1.dp
 }
 
 object WaDimens {
-    val HeaderHeight = 68.dp
+    val HeaderHeight = 64.dp
     val ScreenHorizontal = 16.dp
-    val SectionGap = 14.dp
+    val SectionGap = 16.dp
     val CardPadding = 16.dp
-    val RowGap = 10.dp
+    val RowGap = 12.dp
     val CompactGap = 8.dp
-    val ButtonHeight = 44.dp
-    val CompactButtonHeight = 36.dp
-    val ChipHeight = 34.dp
-    val ListAvatarSize = 46.dp
-    val ListRowVerticalPadding = 11.dp
-    val ListDividerIndent = 74.dp
+    val ButtonHeight = 48.dp
+    val CompactButtonHeight = 40.dp
+    val ChipHeight = 36.dp
+    val ListAvatarSize = 48.dp
+    val ListRowVerticalPadding = 12.dp
+    val ListDividerIndent = 76.dp
     val MinTouchTarget = 48.dp
 }
 
@@ -100,7 +106,7 @@ private val ObsidianImperialColorScheme = darkColorScheme(
     onBackground = WaColors.TextPrimary,
     surface = WaColors.Surface,
     onSurface = WaColors.TextPrimary,
-    surfaceVariant = WaColors.SurfaceVariant,
+    surfaceVariant = WaColors.SurfaceElevated,
     onSurfaceVariant = WaColors.TextSecondary,
     outline = WaColors.Border,
     outlineVariant = WaColors.Divider,
@@ -111,7 +117,7 @@ private val ObsidianImperialColorScheme = darkColorScheme(
 private val ImperialShapes = Shapes(
     small = RoundedCornerShape(WaShapes.InputRadius),
     medium = RoundedCornerShape(WaShapes.CardRadius),
-    large = RoundedCornerShape(18.dp),
+    large = RoundedCornerShape(20.dp),
 )
 
 private val WaTypography = Typography(
@@ -131,24 +137,24 @@ private val WaTypography = Typography(
     titleMedium = TextStyle(
         fontFamily = FontFamily.SansSerif,
         fontWeight = FontWeight.Medium,
-        fontSize = 15.sp,
-        lineHeight = 20.sp,
+        fontSize = 16.sp,
+        lineHeight = 22.sp,
     ),
     bodyLarge = TextStyle(
         fontFamily = FontFamily.SansSerif,
         fontWeight = FontWeight.Normal,
-        fontSize = 14.sp,
-        lineHeight = 20.sp,
+        fontSize = 15.sp,
+        lineHeight = 21.sp,
     ),
     bodyMedium = TextStyle(
         fontFamily = FontFamily.SansSerif,
         fontWeight = FontWeight.Normal,
-        fontSize = 13.sp,
-        lineHeight = 18.sp,
+        fontSize = 13.5.sp,
+        lineHeight = 19.sp,
     ),
     labelMedium = TextStyle(
-        fontFamily = FontFamily.Monospace,
-        fontWeight = FontWeight.Normal,
+        fontFamily = FontFamily.SansSerif,
+        fontWeight = FontWeight.Medium,
         fontSize = 12.sp,
         lineHeight = 16.sp,
         fontFeatureSettings = "tnum",
@@ -156,7 +162,9 @@ private val WaTypography = Typography(
 )
 
 @Composable
-fun WaPowerTheme(content: @Composable () -> Unit) {
+fun WaPowerTheme(
+    content: @Composable () -> Unit,
+) {
     MaterialTheme(
         colorScheme = ObsidianImperialColorScheme,
         shapes = ImperialShapes,
