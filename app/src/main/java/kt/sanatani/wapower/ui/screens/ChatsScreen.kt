@@ -4,8 +4,10 @@ import android.content.Context
 import android.hardware.biometrics.BiometricPrompt
 import android.os.Build
 import android.os.CancellationSignal
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -35,23 +37,31 @@ import androidx.compose.material.icons.rounded.AirplanemodeActive
 import androidx.compose.material.icons.rounded.AirplanemodeInactive
 import androidx.compose.material.icons.rounded.Archive
 import androidx.compose.material.icons.rounded.Call
+import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.DoneAll
 import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.Fingerprint
 import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.LockOpen
+import androidx.compose.material.icons.rounded.MarkChatUnread
+import androidx.compose.material.icons.rounded.MoreVert
 import androidx.compose.material.icons.rounded.PushPin
+import androidx.compose.material.icons.rounded.SelectAll
 import androidx.compose.material.icons.rounded.Unarchive
 import androidx.compose.material.icons.rounded.Videocam
 import androidx.compose.material.icons.rounded.VisibilityOff
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FloatingActionButton
 import androidx.compose.material3.FloatingActionButtonDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Surface
@@ -68,8 +78,11 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
@@ -80,7 +93,9 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import coil.compose.AsyncImage
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kt.sanatani.wapower.core.MuteDurationOption
 import kt.sanatani.wapower.core.SyncState
 import kt.sanatani.wapower.core.WaDisplayFormatter
 import kt.sanatani.wapower.db.ChatListRow
@@ -123,24 +138,36 @@ fun ChatsScreen(
     onToggleHideChat: (String, Boolean) -> Unit = { _, _ -> },
     onSetVaultPin: (String) -> Unit = {},
     onOpenChat: (String) -> Unit,
+    onOpenChatAtMessage: (String, String) -> Unit = { jid, _ -> onOpenChat(jid) },
+    onSearchMessagesGlobal: suspend (String) -> List<MessageEntity> = { emptyList() },
     onOpenQuickChat: (String) -> Unit = {},
     onQuickDialCall: (String, Boolean) -> Unit = { _, _ -> },
     onDownloadStatusMedia: suspend (String) -> Result<String> = { Result.failure(IllegalStateException("Unavailable")) },
     onTogglePin: (String, Boolean) -> Unit,
     onToggleArchive: (String, Boolean) -> Unit,
     onToggleMute: (String, Boolean) -> Unit,
+    onMuteChatFor: (String, Long) -> Unit = { jid, secs -> onToggleMute(jid, secs > 0L) },
     onMarkRead: (String) -> Unit,
+    onMarkUnread: (String) -> Unit = {},
+    onDeleteChat: (String) -> Unit = {},
     onRequestAvatar: (String) -> Unit,
 ) {
     val context = LocalContext.current
+    val haptics = LocalHapticFeedback.current
     val scope = rememberCoroutineScope()
     var filter by rememberSaveable { mutableStateOf(ChatFilter.ALL) }
     var query by rememberSaveable { mutableStateOf("") }
-    var sheetChat by remember { mutableStateOf<ChatListRow?>(null) }
+    var selectedChatJids by remember { mutableStateOf<Set<String>>(emptySet()) }
+    var showSelectionMenu by remember { mutableStateOf(false) }
+    var mutePickerJids by remember { mutableStateOf<List<String>>(emptyList()) }
+    var pendingDeleteJids by remember { mutableStateOf<List<String>>(emptyList()) }
+
+    var globalMessageHits by remember { mutableStateOf<List<MessageEntity>>(emptyList()) }
+    var searchingMessages by remember { mutableStateOf(false) }
 
     // Hidden Vault states
     var showPinPrompt by remember { mutableStateOf(false) }
-    var pendingHideJid by remember { mutableStateOf<String?>(null) }
+    var pendingHideJids by remember { mutableStateOf<List<String>>(emptyList()) }
     var showHiddenVault by remember { mutableStateOf(false) }
     var pinInput by remember { mutableStateOf("") }
     var pinError by remember { mutableStateOf("") }
@@ -153,7 +180,28 @@ fun ChatsScreen(
     var viewingStatus by remember { mutableStateOf<Pair<MessageEntity, String>?>(null) }
     var downloadingStatusIds by remember { mutableStateOf<Set<String>>(emptySet()) }
 
+    BackHandler(enabled = selectedChatJids.isNotEmpty()) {
+        selectedChatJids = emptySet()
+    }
+
     val contactsByJid = remember(contacts) { contacts.associateBy { it.jid } }
+    val allChatsByJid = remember(activeChats, archivedChats) {
+        (activeChats + archivedChats).associateBy { it.chat.jid }
+    }
+
+    LaunchedEffect(query, filter, hiddenChatJids) {
+        val clean = query.trim()
+        if (filter == ChatFilter.STATUS_VAULT || clean.length < 2) {
+            globalMessageHits = emptyList()
+            searchingMessages = false
+            return@LaunchedEffect
+        }
+        searchingMessages = true
+        delay(180L)
+        val raw = onSearchMessagesGlobal(clean)
+        globalMessageHits = raw.filter { it.chatId !in hiddenChatJids }
+        searchingMessages = false
+    }
 
     val visibleActive = remember(activeChats, hiddenChatJids) {
         activeChats.filter { !WaDisplayFormatter.isStatusBroadcast(it.chat.jid) && it.chat.jid !in hiddenChatJids }
@@ -209,7 +257,7 @@ fun ChatsScreen(
     fun openSecretVaultGate() {
         pinInput = ""
         pinError = ""
-        pendingHideJid = null
+        pendingHideJids = emptyList()
         showPinPrompt = true
     }
 
@@ -219,73 +267,252 @@ fun ChatsScreen(
             .background(WaColors.Background),
     ) {
         Column(modifier = Modifier.fillMaxSize()) {
-            // Top bar: Secret long-press on "Chats" opens Hidden Vault; trailing has App-Only DND toggle
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .heightIn(min = WaDimens.HeaderHeight)
-                    .padding(start = WaDimens.ScreenHorizontal, end = 8.dp, top = 8.dp, bottom = 6.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween,
-            ) {
-                Column(
-                    modifier = Modifier
-                        .weight(1f)
-                        .clip(RoundedCornerShape(WaShapes.InputRadius))
-                        .combinedClickable(
-                            onClick = {},
-                            onLongClick = { openSecretVaultGate() },
-                        )
-                        .padding(vertical = 4.dp),
-                    verticalArrangement = Arrangement.spacedBy(2.dp),
-                ) {
-                    Text(
-                        text = "Chats",
-                        style = MaterialTheme.typography.headlineMedium,
-                        color = WaColors.TextPrimary,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                    Text(
-                        text = when {
-                            appDndEnabled -> "App DND active • Offline"
-                            totalUnread > 0 -> "$totalUnread unread"
-                            syncState == SyncState.READY -> "${visibleActive.size} conversations"
-                            else -> "Syncing ${syncState.name.lowercase().replace('_', ' ')}"
-                        },
-                        style = MaterialTheme.typography.labelMedium,
-                        color = if (appDndEnabled) WaColors.Primary else WaColors.TextSecondary,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
+            // Contextual multi-select header OR normal Chats top bar
+            if (selectedChatJids.isNotEmpty()) {
+                val selectedRows = remember(selectedChatJids, allChatsByJid) {
+                    selectedChatJids.mapNotNull { allChatsByJid[it] }
                 }
+                val nowSec = System.currentTimeMillis() / 1000L
+                val allPinned = selectedRows.isNotEmpty() && selectedRows.all { it.chat.pinned }
+                val allArchived = selectedRows.isNotEmpty() && selectedRows.all { it.chat.archived }
+                val allMuted = selectedRows.isNotEmpty() && selectedRows.all { it.chat.mutedUntil > nowSec }
+                val anyUnread = selectedRows.any { it.chat.unreadCount > 0 }
+                val allHidden = selectedRows.isNotEmpty() && selectedRows.all { it.chat.jid in hiddenChatJids }
 
                 Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(min = WaDimens.HeaderHeight)
+                        .background(WaColors.Surface)
+                        .padding(horizontal = 4.dp, vertical = 6.dp),
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(2.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
                 ) {
-                    IconButton(
-                        onClick = { onToggleAppDnd(!appDndEnabled) },
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(4.dp),
                     ) {
-                        Icon(
-                            imageVector = if (appDndEnabled) Icons.Rounded.AirplanemodeActive else Icons.Rounded.AirplanemodeInactive,
-                            contentDescription = if (appDndEnabled) "Disable App-Only DND" else "Enable App-Only DND",
-                            tint = if (appDndEnabled) WaColors.Primary else WaColors.TextSecondary,
-                            modifier = Modifier.size(22.dp),
+                        IconButton(
+                            onClick = { selectedChatJids = emptySet() },
+                            modifier = Modifier.size(48.dp),
+                        ) {
+                            Icon(Icons.Rounded.Close, contentDescription = "Clear selection", tint = WaColors.TextPrimary)
+                        }
+                        Text(
+                            text = selectedChatJids.size.toString(),
+                            style = MaterialTheme.typography.titleLarge,
+                            color = WaColors.Primary,
                         )
                     }
-                    Box(
-                        modifier = Modifier.size(28.dp),
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        WaPulseDot(
-                            active = !appDndEnabled && syncState != SyncState.STOPPED,
-                            activeColor = when {
-                                appDndEnabled -> WaColors.Danger
-                                syncState == SyncState.READY -> WaColors.Primary
-                                else -> WaColors.Warning
+
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        IconButton(
+                            onClick = {
+                                val nextPinned = !allPinned
+                                selectedChatJids.forEach { onTogglePin(it, nextPinned) }
+                                selectedChatJids = emptySet()
                             },
+                            modifier = Modifier.size(42.dp),
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.PushPin,
+                                contentDescription = if (allPinned) "Unpin" else "Pin",
+                                tint = if (allPinned) WaColors.Primary else WaColors.TextPrimary,
+                            )
+                        }
+                        IconButton(
+                            onClick = {
+                                if (allMuted) {
+                                    selectedChatJids.forEach { onMuteChatFor(it, 0L) }
+                                    selectedChatJids = emptySet()
+                                } else {
+                                    mutePickerJids = selectedChatJids.toList()
+                                }
+                            },
+                            modifier = Modifier.size(42.dp),
+                        ) {
+                            Icon(
+                                imageVector = if (allMuted) Icons.AutoMirrored.Rounded.VolumeUp else Icons.AutoMirrored.Rounded.VolumeOff,
+                                contentDescription = if (allMuted) "Unmute" else "Mute",
+                                tint = WaColors.TextPrimary,
+                            )
+                        }
+                        IconButton(
+                            onClick = {
+                                val nextArch = !allArchived
+                                selectedChatJids.forEach { onToggleArchive(it, nextArch) }
+                                selectedChatJids = emptySet()
+                            },
+                            modifier = Modifier.size(42.dp),
+                        ) {
+                            Icon(
+                                imageVector = if (allArchived) Icons.Rounded.Unarchive else Icons.Rounded.Archive,
+                                contentDescription = if (allArchived) "Unarchive" else "Archive",
+                                tint = WaColors.TextPrimary,
+                            )
+                        }
+                        IconButton(
+                            onClick = {
+                                if (anyUnread) {
+                                    selectedChatJids.forEach { onMarkRead(it) }
+                                } else {
+                                    selectedChatJids.forEach { onMarkUnread(it) }
+                                }
+                                selectedChatJids = emptySet()
+                            },
+                            modifier = Modifier.size(42.dp),
+                        ) {
+                            Icon(
+                                imageVector = if (anyUnread) Icons.Rounded.DoneAll else Icons.Rounded.MarkChatUnread,
+                                contentDescription = if (anyUnread) "Mark read" else "Mark unread",
+                                tint = WaColors.TextPrimary,
+                            )
+                        }
+                        IconButton(
+                            onClick = { pendingDeleteJids = selectedChatJids.toList() },
+                            modifier = Modifier.size(42.dp),
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.DeleteOutline,
+                                contentDescription = "Delete chat",
+                                tint = WaColors.Danger,
+                            )
+                        }
+                        Box {
+                            IconButton(
+                                onClick = { showSelectionMenu = true },
+                                modifier = Modifier.size(38.dp),
+                            ) {
+                                Icon(Icons.Rounded.MoreVert, contentDescription = "More actions", tint = WaColors.TextPrimary)
+                            }
+                            DropdownMenu(
+                                expanded = showSelectionMenu,
+                                onDismissRequest = { showSelectionMenu = false },
+                                containerColor = WaColors.SurfaceElevated,
+                            ) {
+                                DropdownMenuItem(
+                                    text = { Text("Select all (${filteredChats.size})", color = WaColors.TextPrimary) },
+                                    leadingIcon = { Icon(Icons.Rounded.SelectAll, contentDescription = null, tint = WaColors.Primary) },
+                                    onClick = {
+                                        showSelectionMenu = false
+                                        selectedChatJids = filteredChats.map { it.chat.jid }.toSet()
+                                    },
+                                )
+                                DropdownMenuItem(
+                                    text = { Text("Mark as unread", color = WaColors.TextPrimary) },
+                                    leadingIcon = { Icon(Icons.Rounded.MarkChatUnread, contentDescription = null, tint = WaColors.TextSecondary) },
+                                    onClick = {
+                                        showSelectionMenu = false
+                                        selectedChatJids.forEach { onMarkUnread(it) }
+                                        selectedChatJids = emptySet()
+                                    },
+                                )
+                                DropdownMenuItem(
+                                    text = { Text("Mute options (8h / 1w / Always)", color = WaColors.TextPrimary) },
+                                    leadingIcon = { Icon(Icons.AutoMirrored.Rounded.VolumeOff, contentDescription = null, tint = WaColors.TextSecondary) },
+                                    onClick = {
+                                        showSelectionMenu = false
+                                        mutePickerJids = selectedChatJids.toList()
+                                    },
+                                )
+                                DropdownMenuItem(
+                                    text = { Text(if (allHidden) "Unhide selected" else "Hide in secret vault", color = WaColors.TextPrimary) },
+                                    leadingIcon = {
+                                        Icon(
+                                            if (allHidden) Icons.Rounded.LockOpen else Icons.Rounded.Lock,
+                                            contentDescription = null,
+                                            tint = WaColors.Primary,
+                                        )
+                                    },
+                                    onClick = {
+                                        showSelectionMenu = false
+                                        val list = selectedChatJids.toList()
+                                        selectedChatJids = emptySet()
+                                        if (allHidden) {
+                                            list.forEach { onToggleHideChat(it, false) }
+                                        } else if (vaultPinHash.isBlank()) {
+                                            pendingHideJids = list
+                                            pinInput = ""
+                                            pinError = ""
+                                            showPinPrompt = true
+                                        } else {
+                                            list.forEach { onToggleHideChat(it, true) }
+                                        }
+                                    },
+                                )
+                            }
+                        }
+                    }
+                }
+            } else {
+                // Top bar: Secret long-press on "Chats" opens Hidden Vault; trailing has App-Only DND toggle
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(min = WaDimens.HeaderHeight)
+                        .padding(start = WaDimens.ScreenHorizontal, end = 8.dp, top = 8.dp, bottom = 6.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                ) {
+                    Column(
+                        modifier = Modifier
+                            .weight(1f)
+                            .clip(RoundedCornerShape(WaShapes.InputRadius))
+                            .combinedClickable(
+                                onClick = {},
+                                onLongClick = { openSecretVaultGate() },
+                            )
+                            .padding(vertical = 4.dp),
+                        verticalArrangement = Arrangement.spacedBy(2.dp),
+                    ) {
+                        Text(
+                            text = "Chats",
+                            style = MaterialTheme.typography.headlineMedium,
+                            color = WaColors.TextPrimary,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
                         )
+                        Text(
+                            text = when {
+                                appDndEnabled -> "App DND active • Offline"
+                                totalUnread > 0 -> "$totalUnread unread"
+                                syncState == SyncState.READY -> "${visibleActive.size} conversations"
+                                else -> "Syncing ${syncState.name.lowercase().replace('_', ' ')}"
+                            },
+                            style = MaterialTheme.typography.labelMedium,
+                            color = if (appDndEnabled) WaColors.Primary else WaColors.TextSecondary,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(2.dp),
+                    ) {
+                        IconButton(
+                            onClick = { onToggleAppDnd(!appDndEnabled) },
+                        ) {
+                            Icon(
+                                imageVector = if (appDndEnabled) Icons.Rounded.AirplanemodeActive else Icons.Rounded.AirplanemodeInactive,
+                                contentDescription = if (appDndEnabled) "Disable App-Only DND" else "Enable App-Only DND",
+                                tint = if (appDndEnabled) WaColors.Primary else WaColors.TextSecondary,
+                                modifier = Modifier.size(22.dp),
+                            )
+                        }
+                        Box(
+                            modifier = Modifier.size(28.dp),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            WaPulseDot(
+                                active = !appDndEnabled && syncState != SyncState.STOPPED,
+                                activeColor = when {
+                                    appDndEnabled -> WaColors.Danger
+                                    syncState == SyncState.READY -> WaColors.Primary
+                                    else -> WaColors.Warning
+                                },
+                            )
+                        }
                     }
                 }
             }
@@ -295,7 +522,7 @@ fun ChatsScreen(
             WaSearchBar(
                 value = query,
                 onValueChange = { query = it },
-                placeholder = if (filter == ChatFilter.STATUS_VAULT) "Search saved statuses" else "Search chats",
+                placeholder = if (filter == ChatFilter.STATUS_VAULT) "Search saved statuses" else "Search chats and messages",
                 height = WaDimens.ButtonHeight,
                 shape = RoundedCornerShape(WaShapes.PillRadius),
                 modifier = Modifier
@@ -316,7 +543,10 @@ fun ChatsScreen(
                     WaFilterChip(
                         label = chipText,
                         selected = filter == item,
-                        onClick = { filter = item },
+                        onClick = {
+                            filter = item
+                            selectedChatJids = emptySet()
+                        },
                     )
                 }
             }
@@ -392,7 +622,8 @@ fun ChatsScreen(
                     }
                 }
             } else {
-                if (filteredChats.isEmpty()) {
+                val isGlobalMsgSearch = query.trim().length >= 2
+                if (filteredChats.isEmpty() && globalMessageHits.isEmpty() && !searchingMessages) {
                     Box(
                         modifier = Modifier
                             .fillMaxSize()
@@ -400,7 +631,7 @@ fun ChatsScreen(
                         contentAlignment = Alignment.Center,
                     ) {
                         Text(
-                            text = if (query.isNotBlank()) "No matching chats" else "No conversations synced yet",
+                            text = if (query.isNotBlank()) "No matching chats or messages" else "No conversations synced yet",
                             style = MaterialTheme.typography.bodyLarge,
                             color = WaColors.TextMuted,
                         )
@@ -410,6 +641,16 @@ fun ChatsScreen(
                         modifier = Modifier.fillMaxSize(),
                         contentPadding = PaddingValues(bottom = 88.dp),
                     ) {
+                        if (isGlobalMsgSearch && filteredChats.isNotEmpty()) {
+                            item(key = "hdr_chats") {
+                                Text(
+                                    text = "CHATS (${filteredChats.size})",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = WaColors.Primary,
+                                    modifier = Modifier.padding(horizontal = WaDimens.ScreenHorizontal, vertical = 6.dp),
+                                )
+                            }
+                        }
                         items(
                             items = filteredChats,
                             key = { it.chat.jid },
@@ -419,11 +660,77 @@ fun ChatsScreen(
                                     onRequestAvatar(row.chat.jid)
                                 }
                             }
+                            val isSelected = row.chat.jid in selectedChatJids
                             ChatListItemRow(
                                 row = row,
-                                onClick = { onOpenChat(row.chat.jid) },
-                                onLongClick = { sheetChat = row },
+                                isSelected = isSelected,
+                                onClick = {
+                                    if (selectedChatJids.isNotEmpty()) {
+                                        selectedChatJids = if (isSelected) {
+                                            selectedChatJids - row.chat.jid
+                                        } else {
+                                            selectedChatJids + row.chat.jid
+                                        }
+                                    } else {
+                                        onOpenChat(row.chat.jid)
+                                    }
+                                },
+                                onLongClick = {
+                                    haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                                    selectedChatJids = if (isSelected) {
+                                        selectedChatJids - row.chat.jid
+                                    } else {
+                                        selectedChatJids + row.chat.jid
+                                    }
+                                },
                             )
+                        }
+
+                        if (isGlobalMsgSearch && searchingMessages) {
+                            item(key = "hdr_searching") {
+                                LinearProgressIndicator(
+                                    color = WaColors.Primary,
+                                    trackColor = WaColors.Surface,
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(horizontal = WaDimens.ScreenHorizontal, vertical = 8.dp),
+                                )
+                            }
+                        }
+
+                        if (isGlobalMsgSearch && globalMessageHits.isNotEmpty()) {
+                            item(key = "hdr_msgs") {
+                                Text(
+                                    text = "MESSAGES (${globalMessageHits.size})",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = WaColors.Primary,
+                                    modifier = Modifier.padding(
+                                        start = WaDimens.ScreenHorizontal,
+                                        end = WaDimens.ScreenHorizontal,
+                                        top = 12.dp,
+                                        bottom = 6.dp,
+                                    ),
+                                )
+                            }
+                            items(
+                                items = globalMessageHits,
+                                key = { "gmsg_${it.id}" },
+                            ) { hit ->
+                                val parentChat = allChatsByJid[hit.chatId]
+                                val ct = contactsByJid[hit.chatId]
+                                val chatTitle = parentChat?.displayName ?: WaDisplayFormatter.resolveDisplayName(
+                                    rawName = "",
+                                    jid = hit.chatId,
+                                    contactFullName = ct?.fullName,
+                                    contactPushName = ct?.pushName,
+                                    contactPhone = ct?.phone,
+                                )
+                                GlobalMessageSearchRow(
+                                    msg = hit,
+                                    chatTitle = chatTitle,
+                                    onClick = { onOpenChatAtMessage(hit.chatId, hit.id) },
+                                )
+                            }
                         }
                     }
                 }
@@ -448,12 +755,11 @@ fun ChatsScreen(
         }
     }
 
-    // Long-press chat actions sheet (includes Unlimited Pin & Hide in Vault)
-    sheetChat?.let { target ->
-        val isMuted = target.chat.mutedUntil > (System.currentTimeMillis() / 1000L)
-        val isHidden = target.chat.jid in hiddenChatJids
+    // Mute Duration Picker Sheet (8h / 1w / Always / Unmute)
+    if (mutePickerJids.isNotEmpty()) {
+        val targetList = mutePickerJids
         ModalBottomSheet(
-            onDismissRequest = { sheetChat = null },
+            onDismissRequest = { mutePickerJids = emptyList() },
             containerColor = WaColors.Surface,
             contentColor = WaColors.TextPrimary,
         ) {
@@ -464,66 +770,65 @@ fun ChatsScreen(
                 verticalArrangement = Arrangement.spacedBy(4.dp),
             ) {
                 Text(
-                    text = target.displayName,
+                    text = "Mute ${targetList.size} chat${if (targetList.size == 1) "" else "s"}",
                     style = MaterialTheme.typography.titleMedium,
                     color = WaColors.TextPrimary,
                     modifier = Modifier.padding(horizontal = 8.dp, vertical = 6.dp),
                 )
-
-                SheetActionRow(
-                    icon = Icons.Rounded.PushPin,
-                    label = if (target.chat.pinned) "Unpin chat" else "Pin chat (unlimited)",
-                    onClick = {
-                        onTogglePin(target.chat.jid, !target.chat.pinned)
-                        sheetChat = null
-                    },
-                )
-                SheetActionRow(
-                    icon = if (target.chat.archived) Icons.Rounded.Unarchive else Icons.Rounded.Archive,
-                    label = if (target.chat.archived) "Unarchive chat" else "Archive chat",
-                    onClick = {
-                        onToggleArchive(target.chat.jid, !target.chat.archived)
-                        sheetChat = null
-                    },
-                )
-                SheetActionRow(
-                    icon = if (isMuted) Icons.AutoMirrored.Rounded.VolumeUp else Icons.AutoMirrored.Rounded.VolumeOff,
-                    label = if (isMuted) "Unmute notifications" else "Mute for 8 hours",
-                    onClick = {
-                        onToggleMute(target.chat.jid, !isMuted)
-                        sheetChat = null
-                    },
-                )
-                if (target.chat.unreadCount > 0) {
+                MuteDurationOption.entries.forEach { option ->
                     SheetActionRow(
-                        icon = Icons.Rounded.DoneAll,
-                        label = "Mark read",
+                        icon = Icons.AutoMirrored.Rounded.VolumeOff,
+                        label = option.label,
                         onClick = {
-                            onMarkRead(target.chat.jid)
-                            sheetChat = null
+                            targetList.forEach { onMuteChatFor(it, option.seconds) }
+                            mutePickerJids = emptyList()
+                            selectedChatJids = emptySet()
                         },
                     )
                 }
                 SheetActionRow(
-                    icon = if (isHidden) Icons.Rounded.LockOpen else Icons.Rounded.Lock,
-                    label = if (isHidden) "Unhide chat" else "Hide in secret vault",
+                    icon = Icons.AutoMirrored.Rounded.VolumeUp,
+                    label = "Unmute notifications",
                     onClick = {
-                        sheetChat = null
-                        if (isHidden) {
-                            onToggleHideChat(target.chat.jid, false)
-                        } else if (vaultPinHash.isBlank()) {
-                            pendingHideJid = target.chat.jid
-                            pinInput = ""
-                            pinError = ""
-                            showPinPrompt = true
-                        } else {
-                            onToggleHideChat(target.chat.jid, true)
-                        }
+                        targetList.forEach { onMuteChatFor(it, 0L) }
+                        mutePickerJids = emptyList()
+                        selectedChatJids = emptySet()
                     },
                 )
                 Spacer(Modifier.height(16.dp))
             }
         }
+    }
+
+    // Delete Chat Confirmation Dialog
+    if (pendingDeleteJids.isNotEmpty()) {
+        val list = pendingDeleteJids
+        AlertDialog(
+            onDismissRequest = { pendingDeleteJids = emptyList() },
+            containerColor = WaColors.SurfaceElevated,
+            titleContentColor = WaColors.TextPrimary,
+            textContentColor = WaColors.TextSecondary,
+            title = { Text("Delete ${list.size} chat${if (list.size == 1) "" else "s"}?") },
+            text = {
+                Text("This clears local chat history from this device for the selected conversation${if (list.size == 1) "" else "s"}.")
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        list.forEach { onDeleteChat(it) }
+                        pendingDeleteJids = emptyList()
+                        selectedChatJids = emptySet()
+                    },
+                ) {
+                    Text("Delete", color = WaColors.Danger)
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { pendingDeleteJids = emptyList() }) {
+                    Text("Cancel", color = WaColors.TextSecondary)
+                }
+            },
+        )
     }
 
     // Secret Vault PIN / Biometric Gate
@@ -532,7 +837,7 @@ fun ChatsScreen(
         AlertDialog(
             onDismissRequest = {
                 showPinPrompt = false
-                pendingHideJid = null
+                pendingHideJids = emptyList()
             },
             containerColor = WaColors.Surface,
             titleContentColor = WaColors.TextPrimary,
@@ -595,11 +900,11 @@ fun ChatsScreen(
                                 pinError = "Enter at least 4 digits"
                             } else {
                                 onSetVaultPin(pinInput)
-                                val toHide = pendingHideJid
-                                pendingHideJid = null
+                                val toHide = pendingHideJids
+                                pendingHideJids = emptyList()
                                 showPinPrompt = false
-                                if (toHide != null) {
-                                    onToggleHideChat(toHide, true)
+                                if (toHide.isNotEmpty()) {
+                                    toHide.forEach { onToggleHideChat(it, true) }
                                 } else {
                                     showHiddenVault = true
                                 }
@@ -621,7 +926,7 @@ fun ChatsScreen(
                 TextButton(
                     onClick = {
                         showPinPrompt = false
-                        pendingHideJid = null
+                        pendingHideJids = emptyList()
                     },
                 ) {
                     Text("Cancel", color = WaColors.TextSecondary)
@@ -884,6 +1189,7 @@ fun ChatsScreen(
 @Composable
 private fun ChatListItemRow(
     row: ChatListRow,
+    isSelected: Boolean = false,
     onClick: () -> Unit,
     onLongClick: () -> Unit,
 ) {
@@ -892,6 +1198,7 @@ private fun ChatListItemRow(
         modifier = Modifier
             .fillMaxWidth()
             .heightIn(min = 72.dp)
+            .background(if (isSelected) WaColors.Primary.copy(alpha = 0.14f) else Color.Transparent)
             .combinedClickable(
                 onClick = onClick,
                 onLongClick = onLongClick,
@@ -900,12 +1207,28 @@ private fun ChatListItemRow(
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(12.dp),
     ) {
-        WaAvatar(
-            name = row.displayName,
-            avatarPath = row.resolvedAvatar,
-            isOnline = row.isOnline,
-            size = 52.dp,
-        )
+        Box(contentAlignment = Alignment.BottomEnd) {
+            WaAvatar(
+                name = row.displayName,
+                avatarPath = row.resolvedAvatar,
+                isOnline = row.isOnline,
+                size = 52.dp,
+            )
+            if (isSelected) {
+                Surface(
+                    color = WaColors.Background,
+                    shape = CircleShape,
+                    modifier = Modifier.size(20.dp),
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.CheckCircle,
+                        contentDescription = "Selected",
+                        tint = WaColors.Primary,
+                        modifier = Modifier.fillMaxSize(),
+                    )
+                }
+            }
+        }
 
         Column(
             modifier = Modifier.weight(1f),
@@ -994,6 +1317,60 @@ private fun ChatListItemRow(
                     }
                 }
             }
+        }
+    }
+}
+
+@Composable
+private fun GlobalMessageSearchRow(
+    msg: MessageEntity,
+    chatTitle: String,
+    onClick: () -> Unit,
+) {
+    val bodySnippet = (if (msg.isDeleted && msg.originalBody.isNotBlank()) msg.originalBody else msg.body)
+        .replace('\n', ' ')
+        .trim()
+        .ifBlank { "[${msg.msgType}]" }
+
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .heightIn(min = 64.dp)
+            .clickable(onClick = onClick)
+            .padding(horizontal = WaDimens.ScreenHorizontal, vertical = 10.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        Column(
+            modifier = Modifier.weight(1f),
+            verticalArrangement = Arrangement.spacedBy(3.dp),
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween,
+            ) {
+                Text(
+                    text = chatTitle,
+                    style = MaterialTheme.typography.titleSmall,
+                    color = WaColors.TextPrimary,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f).padding(end = 8.dp),
+                )
+                Text(
+                    text = formatShortTime(msg.ts),
+                    style = MaterialTheme.typography.labelSmall,
+                    color = WaColors.TextMuted,
+                )
+            }
+            Text(
+                text = (if (msg.fromMe) "You: " else "") + bodySnippet,
+                style = MaterialTheme.typography.bodyMedium,
+                color = WaColors.TextSecondary,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis,
+            )
         }
     }
 }

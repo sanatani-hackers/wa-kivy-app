@@ -2,6 +2,13 @@
 
 All notable changes to **WA power** (`kt.sanatani.wapower`) are documented here following [VERSIONING.md](../VERSIONING.md).
 
+## [0.5.0] - 2026-11-29 (versionCode 5)
+### Added
+- **Multi-Select Chat Management:** Long-press chats to select multiple conversations with a contextual action bar supporting unlimited Pin/Unpin, Mute (`8 hours`, `1 week`, `Always`, or `Unmute`), Archive/Unarchive, Mark Read/Unread, Delete Chat confirmation, Select All, and Secret Vault Hide/Unhide.
+- **Global & In-Chat Search:** Search bar on Chats now queries both conversations and message bodies across all non-hidden chats via Room, opening any message result directly inside its conversation; added an in-chat Search bar with match count and Up/Down message jump navigation.
+- **Contact & Group Info Screen (`ContactAndGroupInfoScreen`):** Clean AMOLED + Warm Gold detail view accessed from chat headers and menu with quick Audio/Video/Search/Mute actions, live About/Bio + DP/Bio Time-Machine history, Disappearing Messages timer controls, Starred Messages sheet with jump-to-message, Block/Unblock, and **Media / Links / Docs** tabs.
+- **Group Controls (`@g.us`):** Live participant list with Owner/Admin badges, Add participant picker, Admin member actions (Promote, Dismiss, Remove, Private Message), Admins-only messaging/edit toggles, editable group name & description, invite link copy, and Exit Group confirmation.
+
 ## [0.4.0] - 2026-11-29 (versionCode 4)
 ### Added
 - Structured Attachment Bottom Sheet in conversations with dedicated tiles for Gallery (`PickVisualMedia`), Camera (`TakePicture` + `FileProvider`), Document, Audio, and Contact sharing.

@@ -4,6 +4,7 @@ import android.Manifest
 import android.content.pm.PackageManager
 import android.net.Uri
 import android.provider.OpenableColumns
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
@@ -70,20 +71,26 @@ import androidx.compose.material.icons.rounded.Done
 import androidx.compose.material.icons.rounded.DoneAll
 import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.ErrorOutline
+import androidx.compose.material.icons.rounded.Info
 import androidx.compose.material.icons.rounded.KeyboardArrowDown
+import androidx.compose.material.icons.rounded.KeyboardArrowUp
 import androidx.compose.material.icons.rounded.Link
 import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.Mic
+import androidx.compose.material.icons.rounded.MoreVert
 import androidx.compose.material.icons.rounded.MusicNote
 import androidx.compose.material.icons.rounded.Pause
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Schedule
+import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.SentimentSatisfiedAlt
 import androidx.compose.material.icons.rounded.Shield
 import androidx.compose.material.icons.rounded.Star
 import androidx.compose.material.icons.rounded.Videocam
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -102,9 +109,11 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -129,6 +138,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import coil.compose.AsyncImage
 import kotlinx.coroutines.launch
+import kt.sanatani.wapower.core.ChatSearchHelper
 import kt.sanatani.wapower.core.GhostConfig
 import kt.sanatani.wapower.core.LinkPreviewData
 import kt.sanatani.wapower.core.LinkPreviewFetcher
@@ -176,6 +186,10 @@ fun ChatDetailScreen(
     ghostConfig: GhostConfig,
     blueTickAfterReply: Boolean = false,
     chatGhostReadAlways: Boolean = false,
+    initialHighlightMsgId: String? = null,
+    initialSearchOpen: Boolean = false,
+    onClearHighlight: () -> Unit = {},
+    onOpenInfo: () -> Unit = {},
     onBack: () -> Unit,
     onSendText: suspend (String, String) -> Unit,
     onEditMessage: suspend (String, String) -> Result<Unit> = { _, _ -> Result.failure(IllegalStateException("Unavailable")) },
@@ -232,6 +246,15 @@ fun ChatDetailScreen(
     var stagedAttachment by remember { mutableStateOf<StagedAttachment?>(null) }
     var pendingCameraOutput by remember { mutableStateOf<Pair<Uri, File>?>(null) }
 
+    var inChatSearchOpen by rememberSaveable(chatJid) { mutableStateOf(initialSearchOpen) }
+    var inChatSearchQuery by rememberSaveable(chatJid) { mutableStateOf("") }
+    var searchMatchPos by remember { mutableIntStateOf(0) }
+    var showHeaderMenu by remember { mutableStateOf(false) }
+
+    LaunchedEffect(initialSearchOpen) {
+        if (initialSearchOpen) inChatSearchOpen = true
+    }
+
     var recordingState by remember { mutableStateOf(RecordingUiState.IDLE) }
     var recordDragX by remember { mutableFloatStateOf(0f) }
     var recordDragY by remember { mutableFloatStateOf(0f) }
@@ -253,6 +276,35 @@ fun ChatDetailScreen(
     val contactsByJid = remember(contacts) { contacts.associateBy { normalizeJid(it.jid) } }
     val messagesById = remember(messages) { messages.associateBy { it.id } }
     val reversedMessages = remember(messages) { messages.asReversed() }
+    val matchedSearchIds = remember(messages, inChatSearchQuery) {
+        ChatSearchHelper.findMatchingMessageIds(messages, inChatSearchQuery)
+    }
+    LaunchedEffect(matchedSearchIds) {
+        searchMatchPos = 0
+    }
+    val activeHighlightId = when {
+        inChatSearchOpen && matchedSearchIds.isNotEmpty() -> {
+            matchedSearchIds[searchMatchPos.coerceIn(0, matchedSearchIds.lastIndex)]
+        }
+        else -> initialHighlightMsgId
+    }
+    LaunchedEffect(activeHighlightId, reversedMessages) {
+        val targetId = activeHighlightId ?: return@LaunchedEffect
+        val idx = reversedMessages.indexOfFirst { it.id == targetId }
+        if (idx >= 0) {
+            listState.animateScrollToItem(idx)
+        }
+    }
+    BackHandler(enabled = inChatSearchOpen || selectedMsgIds.isNotEmpty()) {
+        when {
+            selectedMsgIds.isNotEmpty() -> selectedMsgIds = emptySet()
+            inChatSearchOpen -> {
+                inChatSearchOpen = false
+                inChatSearchQuery = ""
+                onClearHighlight()
+            }
+        }
+    }
     val galleryMessages = remember(messages) {
         messages.filter { m ->
             (m.msgType == "image" || m.msgType == "video" || m.msgType == "sticker") &&
@@ -465,6 +517,84 @@ fun ChatDetailScreen(
                             }
                         }
                     }
+                } else if (inChatSearchOpen) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(min = 60.dp)
+                            .padding(horizontal = 4.dp, vertical = 6.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(4.dp),
+                    ) {
+                        IconButton(
+                            onClick = {
+                                inChatSearchOpen = false
+                                inChatSearchQuery = ""
+                                onClearHighlight()
+                            },
+                            modifier = Modifier.size(48.dp),
+                        ) {
+                            Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = "Close search", tint = WaColors.TextPrimary)
+                        }
+                        Box(
+                            modifier = Modifier
+                                .weight(1f)
+                                .background(WaColors.InputBackground, RoundedCornerShape(WaShapes.PillRadius))
+                                .padding(horizontal = 14.dp, vertical = 10.dp),
+                            contentAlignment = Alignment.CenterStart,
+                        ) {
+                            if (inChatSearchQuery.isEmpty()) {
+                                Text("Search in chat...", style = MaterialTheme.typography.bodyMedium, color = WaColors.TextMuted)
+                            }
+                            BasicTextField(
+                                value = inChatSearchQuery,
+                                onValueChange = { inChatSearchQuery = it },
+                                singleLine = true,
+                                textStyle = MaterialTheme.typography.bodyMedium.copy(color = WaColors.TextPrimary),
+                                cursorBrush = SolidColor(WaColors.Primary),
+                                modifier = Modifier.fillMaxWidth(),
+                            )
+                        }
+                        val countLabel = if (inChatSearchQuery.isNotBlank()) {
+                            if (matchedSearchIds.isEmpty()) "0/0" else "${searchMatchPos + 1}/${matchedSearchIds.size}"
+                        } else {
+                            ""
+                        }
+                        if (countLabel.isNotEmpty()) {
+                            Text(
+                                text = countLabel,
+                                style = MaterialTheme.typography.labelMedium,
+                                color = if (matchedSearchIds.isEmpty()) WaColors.TextMuted else WaColors.Primary,
+                                modifier = Modifier.padding(horizontal = 4.dp),
+                            )
+                        }
+                        IconButton(
+                            enabled = matchedSearchIds.size > 1,
+                            onClick = {
+                                searchMatchPos = if (searchMatchPos < matchedSearchIds.lastIndex) searchMatchPos + 1 else 0
+                            },
+                            modifier = Modifier.size(40.dp),
+                        ) {
+                            Icon(
+                                Icons.Rounded.KeyboardArrowUp,
+                                contentDescription = "Older match",
+                                tint = if (matchedSearchIds.size > 1) WaColors.TextPrimary else WaColors.TextMuted,
+                            )
+                        }
+                        IconButton(
+                            enabled = matchedSearchIds.size > 1,
+                            onClick = {
+                                searchMatchPos = if (searchMatchPos > 0) searchMatchPos - 1 else matchedSearchIds.lastIndex
+                            },
+                            modifier = Modifier.size(40.dp),
+                        ) {
+                            Icon(
+                                Icons.Rounded.KeyboardArrowDown,
+                                contentDescription = "Newer match",
+                                tint = if (matchedSearchIds.size > 1) WaColors.TextPrimary else WaColors.TextMuted,
+                            )
+                        }
+                    }
                 } else {
                     Row(
                         modifier = Modifier
@@ -472,58 +602,65 @@ fun ChatDetailScreen(
                             .heightIn(min = 60.dp)
                             .padding(horizontal = 4.dp, vertical = 6.dp),
                         verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        horizontalArrangement = Arrangement.spacedBy(4.dp),
                     ) {
-                        IconButton(onClick = onBack, modifier = Modifier.size(48.dp)) {
+                        IconButton(onClick = onBack, modifier = Modifier.size(46.dp)) {
                             Icon(
                                 Icons.AutoMirrored.Rounded.ArrowBack,
                                 contentDescription = "Back",
                                 tint = WaColors.TextPrimary,
                             )
                         }
-                        WaAvatar(
-                            name = title,
-                            avatarPath = chatRow?.resolvedAvatar.orEmpty(),
-                            isOnline = chatRow?.isOnline == true,
-                            size = 40.dp,
-                        )
-                        Column(
-                            modifier = Modifier.weight(1f),
-                            verticalArrangement = Arrangement.spacedBy(1.dp),
+                        Row(
+                            modifier = Modifier
+                                .weight(1f)
+                                .clip(RoundedCornerShape(10.dp))
+                                .clickable(onClick = onOpenInfo)
+                                .padding(horizontal = 4.dp, vertical = 4.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
                         ) {
-                            Text(
-                                text = title,
-                                style = MaterialTheme.typography.titleMedium,
-                                color = WaColors.TextPrimary,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
+                            WaAvatar(
+                                name = title,
+                                avatarPath = chatRow?.resolvedAvatar.orEmpty(),
+                                isOnline = chatRow?.isOnline == true,
+                                size = 40.dp,
                             )
-                            Text(
-                                text = subtitle,
-                                style = MaterialTheme.typography.labelMedium,
-                                color = if (chatRow?.isTyping == true || chatRow?.isOnline == true) {
-                                    WaColors.Primary
-                                } else {
-                                    WaColors.TextSecondary
-                                },
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                            )
+                            Column(
+                                modifier = Modifier.weight(1f),
+                                verticalArrangement = Arrangement.spacedBy(1.dp),
+                            ) {
+                                Text(
+                                    text = title,
+                                    style = MaterialTheme.typography.titleMedium,
+                                    color = WaColors.TextPrimary,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                                Text(
+                                    text = subtitle,
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = if (chatRow?.isTyping == true || chatRow?.isOnline == true) {
+                                        WaColors.Primary
+                                    } else {
+                                        WaColors.TextSecondary
+                                    },
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                            }
                         }
 
                         if (!chatJid.endsWith("@g.us")) {
-                            IconButton(onClick = onPlaceVoiceCall, modifier = Modifier.size(40.dp)) {
+                            IconButton(onClick = onPlaceVoiceCall, modifier = Modifier.size(38.dp)) {
                                 Icon(Icons.Rounded.Call, contentDescription = "Voice call", tint = WaColors.Primary, modifier = Modifier.size(19.dp))
                             }
-                            IconButton(onClick = onPlaceVideoCall, modifier = Modifier.size(40.dp)) {
+                            IconButton(onClick = onPlaceVideoCall, modifier = Modifier.size(38.dp)) {
                                 Icon(Icons.Rounded.Videocam, contentDescription = "Video call", tint = WaColors.TextSecondary, modifier = Modifier.size(19.dp))
-                            }
-                            IconButton(onClick = { showYtCallDialog = true }, modifier = Modifier.size(40.dp)) {
-                                Icon(Icons.Rounded.MusicNote, contentDescription = "YT stream", tint = WaColors.PrimaryLight, modifier = Modifier.size(19.dp))
                             }
                         }
 
-                        IconButton(onClick = { showStealthSheet = true }, modifier = Modifier.size(42.dp)) {
+                        IconButton(onClick = { showStealthSheet = true }, modifier = Modifier.size(38.dp)) {
                             Icon(
                                 Icons.Rounded.Shield,
                                 contentDescription = "Stealth and Schedule",
@@ -532,8 +669,51 @@ fun ChatDetailScreen(
                                 } else {
                                     WaColors.TextSecondary
                                 },
-                                modifier = Modifier.size(20.dp),
+                                modifier = Modifier.size(19.dp),
                             )
+                        }
+
+                        Box {
+                            IconButton(onClick = { showHeaderMenu = true }, modifier = Modifier.size(38.dp)) {
+                                Icon(Icons.Rounded.MoreVert, contentDescription = "Chat menu", tint = WaColors.TextPrimary, modifier = Modifier.size(20.dp))
+                            }
+                            DropdownMenu(
+                                expanded = showHeaderMenu,
+                                onDismissRequest = { showHeaderMenu = false },
+                                containerColor = WaColors.SurfaceElevated,
+                            ) {
+                                DropdownMenuItem(
+                                    text = {
+                                        Text(
+                                            text = if (chatJid.endsWith("@g.us")) "Group info" else "Contact info",
+                                            color = WaColors.TextPrimary,
+                                        )
+                                    },
+                                    leadingIcon = { Icon(Icons.Rounded.Info, contentDescription = null, tint = WaColors.Primary) },
+                                    onClick = {
+                                        showHeaderMenu = false
+                                        onOpenInfo()
+                                    },
+                                )
+                                DropdownMenuItem(
+                                    text = { Text("Search in chat", color = WaColors.TextPrimary) },
+                                    leadingIcon = { Icon(Icons.Rounded.Search, contentDescription = null, tint = WaColors.TextSecondary) },
+                                    onClick = {
+                                        showHeaderMenu = false
+                                        inChatSearchOpen = true
+                                    },
+                                )
+                                if (!chatJid.endsWith("@g.us")) {
+                                    DropdownMenuItem(
+                                        text = { Text("YouTube call stream", color = WaColors.TextPrimary) },
+                                        leadingIcon = { Icon(Icons.Rounded.MusicNote, contentDescription = null, tint = WaColors.PrimaryLight) },
+                                        onClick = {
+                                            showHeaderMenu = false
+                                            showYtCallDialog = true
+                                        },
+                                    )
+                                }
+                            }
                         }
 
                         if ((ghostConfig.ghostRead || blueTickAfterReply || chatGhostReadAlways) && unreadCount > 0) {
@@ -1215,6 +1395,7 @@ fun ChatDetailScreen(
                             quotedAuthor = quotedAuthor,
                             isFirstInGroup = !sameSenderAsAbove || isDayBoundaryTop,
                             isSelected = isSelected,
+                            isHighlighted = activeHighlightId != null && msg.id == activeHighlightId,
                             isDownloading = msg.id in downloadingIds,
                             voicePlayback = voicePlayback,
                             onSwipeReply = {
@@ -1612,6 +1793,7 @@ private fun MessageBubbleRow(
     quotedAuthor: String,
     isFirstInGroup: Boolean,
     isSelected: Boolean,
+    isHighlighted: Boolean = false,
     isDownloading: Boolean,
     voicePlayback: VoicePlaybackState,
     onSwipeReply: () -> Unit,
@@ -1654,7 +1836,13 @@ private fun MessageBubbleRow(
     Box(
         modifier = Modifier
             .fillMaxWidth()
-            .background(if (isSelected) WaColors.Primary.copy(alpha = 0.16f) else Color.Transparent)
+            .background(
+                when {
+                    isSelected -> WaColors.Primary.copy(alpha = 0.18f)
+                    isHighlighted -> WaColors.Primary.copy(alpha = 0.12f)
+                    else -> Color.Transparent
+                }
+            )
             .pointerInput(msg.id) {
                 detectHorizontalDragGestures(
                     onDragStart = { triggeredSwipeHaptic = false },

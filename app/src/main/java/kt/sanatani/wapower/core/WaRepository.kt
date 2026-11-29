@@ -62,6 +62,28 @@ data class WhatsAppCheckResult(
     val error: String = "",
 )
 
+data class GroupParticipantUi(
+    val jid: String,
+    val lid: String,
+    val phone: String,
+    val displayName: String,
+    val isAdmin: Boolean,
+    val isSuperAdmin: Boolean,
+)
+
+data class GroupInfoUi(
+    val jid: String,
+    val name: String,
+    val topic: String,
+    val topicId: String,
+    val isAnnounce: Boolean,
+    val isLocked: Boolean,
+    val ephemeralSec: Long,
+    val inviteLink: String,
+    val participants: List<GroupParticipantUi>,
+    val iAmAdmin: Boolean,
+)
+
 class WaRepository(
     context: Context,
     private val sessionUuid: String,
@@ -144,6 +166,9 @@ class WaRepository(
 
     fun observeScheduledMessages(chatJid: String): Flow<List<ScheduledMessageEntity>> =
         db.scheduledMessageDao().observeForChat(normalizeJid(chatJid))
+
+    fun observeChatStarredMessages(chatJid: String): Flow<List<MessageEntity>> =
+        db.messageDao().observeChatStarredMessages(normalizeJid(chatJid))
 
     private val outboundQueue = OutboundQueue(
         scope = scope,
@@ -760,11 +785,19 @@ class WaRepository(
     }
 
     suspend fun setChatMuted(chatJidRaw: String, muted: Boolean) {
+        setChatMutedFor(chatJidRaw, if (muted) 8L * 3600L else 0L)
+    }
+
+    suspend fun setChatMutedFor(chatJidRaw: String, durationSeconds: Long) {
         val jid = normalizeJid(chatJidRaw)
-        val untilSec = if (muted) (System.currentTimeMillis() / 1000L) + 8 * 3600L else 0L
+        if (jid.isBlank()) return
+        val untilSec = if (durationSeconds > 0L) (System.currentTimeMillis() / 1000L) + durationSeconds else 0L
         db.chatDao().setMutedUntil(jid, untilSec)
         if (NeonizeBridge.isConnected(sessionUuid)) {
-            NeonizeBridge.putMutedUntil(sessionUuid, jid, if (muted) 8 * 3600f else 0f)
+            runCatching {
+                val secsArg = if (durationSeconds >= 5L * 365L * 86400L) -1f else durationSeconds.coerceAtLeast(0L).toFloat()
+                NeonizeBridge.putMutedUntil(sessionUuid, jid, secsArg)
+            }
         }
     }
 
@@ -1665,6 +1698,251 @@ class WaRepository(
             db.blockedContactDao().replaceAll(jids)
             jids.size
         }
+    }
+
+    suspend fun searchMessagesGlobal(query: String): List<MessageEntity> = withContext(Dispatchers.IO) {
+        val clean = query.trim()
+        if (clean.length < 2) return@withContext emptyList()
+        db.messageDao().searchMessagesGlobal(clean)
+    }
+
+    suspend fun fetchContactInfoAndRefresh(jidRaw: String): Result<String> = withContext(Dispatchers.IO) {
+        val jid = normalizeJid(jidRaw)
+        if (jid.isBlank() || jid.endsWith("@g.us")) {
+            return@withContext Result.failure(IllegalArgumentException("Invalid contact JID"))
+        }
+        val existingContact = db.contactDao().getByJid(jid)
+        if (!NeonizeBridge.isConnected(sessionUuid)) {
+            return@withContext Result.success(existingContact?.about.orEmpty())
+        }
+        var latestAbout = existingContact?.about.orEmpty()
+        NeonizeBridge.getUserInfo(sessionUuid, listOf(jid)).onSuccess { list ->
+            val info = list.firstOrNull()
+            if (info != null && info.hasUserInfo()) {
+                val status = info.userInfo.status.trim()
+                if (status != latestAbout && status.isNotBlank()) {
+                    db.profileHistoryDao().insert(
+                        ProfileHistoryEntity(
+                            jid = jid,
+                            fieldType = "bio",
+                            oldValue = latestAbout,
+                            newValue = status,
+                            changedAt = System.currentTimeMillis() / 1000L,
+                        )
+                    )
+                    latestAbout = status
+                    db.contactDao().upsertContact(jidRaw = jid, about = status)
+                }
+            }
+        }
+        NeonizeBridge.getProfilePictureUrl(sessionUuid, jid, preview = false).onSuccess { url ->
+            if (url.isNotBlank()) {
+                val prevDp = existingContact?.avatarPath.orEmpty()
+                if (prevDp != url) {
+                    db.profileHistoryDao().insert(
+                        ProfileHistoryEntity(
+                            jid = jid,
+                            fieldType = "dp",
+                            oldValue = prevDp,
+                            newValue = url,
+                            changedAt = System.currentTimeMillis() / 1000L,
+                        )
+                    )
+                }
+                db.contactDao().updateAvatarPath(jid, url)
+                db.chatDao().updateAvatarPath(jid, url)
+            }
+        }
+        Result.success(latestAbout)
+    }
+
+    suspend fun setChatDisappearingTimer(chatJidRaw: String, durationSec: Long): Result<Unit> =
+        withContext(Dispatchers.IO) {
+            val jid = normalizeJid(chatJidRaw)
+            if (jid.isBlank()) return@withContext Result.failure(IllegalArgumentException("Invalid chat"))
+            if (!NeonizeBridge.isConnected(sessionUuid)) {
+                return@withContext Result.failure(IllegalStateException("WhatsApp not connected"))
+            }
+            val err = NeonizeBridge.setDisappearingTimer(sessionUuid, jid, durationSec)
+            if (!err.isNullOrBlank()) {
+                return@withContext Result.failure(IllegalStateException(err))
+            }
+            db.chatDao().setEphemeralDuration(jid, durationSec)
+            Result.success(Unit)
+        }
+
+    suspend fun fetchGroupInfoDetails(
+        groupJidRaw: String,
+        selfJidRaw: String = "",
+        fetchInviteLink: Boolean = false,
+    ): Result<GroupInfoUi> = withContext(Dispatchers.IO) {
+        val gJid = normalizeJid(groupJidRaw)
+        if (!gJid.endsWith("@g.us")) {
+            return@withContext Result.failure(IllegalArgumentException("Not a group chat"))
+        }
+        if (!NeonizeBridge.isConnected(sessionUuid)) {
+            return@withContext Result.failure(IllegalStateException("WhatsApp not connected"))
+        }
+        val info = NeonizeBridge.getGroupInfo(sessionUuid, gJid).getOrElse {
+            return@withContext Result.failure(it)
+        }
+        val selfDigits = selfJidRaw.substringBefore('@').substringBefore(':').filter { it.isDigit() }
+        val participants = ArrayList<GroupParticipantUi>(info.participantsCount)
+        var iAmAdmin = false
+        for (p in info.participantsList) {
+            val pJid = normalizeJid(if (p.hasJID()) NeonizeBridge.jidToString(p.jid) else "")
+            val pLid = normalizeJid(if (p.hasLID()) NeonizeBridge.jidToString(p.lid) else "")
+            val pnJid = normalizeJid(if (p.hasPhoneNumber()) NeonizeBridge.jidToString(p.phoneNumber) else "")
+            val primaryJid = pJid.ifBlank { pnJid.ifBlank { pLid } }
+            val ct = db.contactDao().getByJid(primaryJid)
+                ?: pLid.takeIf { it.isNotBlank() }?.let { db.contactDao().getByJid(it) }
+            val phoneRaw = pnJid.substringBefore('@').ifBlank { primaryJid.substringBefore('@') }
+            val name = WaDisplayFormatter.resolveDisplayName(
+                rawName = p.displayName,
+                jid = primaryJid.ifBlank { pLid },
+                contactFullName = ct?.fullName,
+                contactPushName = ct?.pushName,
+                contactPhone = ct?.phone ?: phoneRaw,
+            )
+            val matchesSelf = selfDigits.isNotBlank() && (
+                primaryJid.substringBefore('@').substringBefore(':') == selfDigits ||
+                    phoneRaw.filter { it.isDigit() } == selfDigits ||
+                    pLid.substringBefore('@').substringBefore(':') == selfDigits
+                )
+            if (matchesSelf && (p.isAdmin || p.isSuperAdmin)) {
+                iAmAdmin = true
+            }
+            participants.add(
+                GroupParticipantUi(
+                    jid = primaryJid,
+                    lid = pLid,
+                    phone = WaDisplayFormatter.formatPhoneDisplay(phoneRaw),
+                    displayName = if (matchesSelf) "$name (You)" else name,
+                    isAdmin = p.isAdmin,
+                    isSuperAdmin = p.isSuperAdmin,
+                )
+            )
+        }
+        val sortedParticipants = participants.sortedWith(
+            compareByDescending<GroupParticipantUi> { it.isSuperAdmin }
+                .thenByDescending { it.isAdmin }
+                .thenBy { it.displayName.lowercase() }
+        )
+        val inviteLink = if (fetchInviteLink && iAmAdmin) {
+            NeonizeBridge.getGroupInviteLink(sessionUuid, gJid, revoke = false).getOrDefault("")
+        } else {
+            ""
+        }
+        val name = info.groupName.name.trim()
+        val ephSec = if (info.hasGroupEphemeral() && info.groupEphemeral.isEphemeral) {
+            info.groupEphemeral.disappearingTimer.toLong()
+        } else {
+            0L
+        }
+        if (name.isNotBlank()) {
+            db.chatDao().upsertChat(
+                jidRaw = gJid,
+                name = name,
+                isGroup = true,
+                ephemeralDurationSec = ephSec,
+            )
+        } else {
+            db.chatDao().setEphemeralDuration(gJid, ephSec)
+        }
+        Result.success(
+            GroupInfoUi(
+                jid = gJid,
+                name = name,
+                topic = if (info.hasGroupTopic() && !info.groupTopic.topicDeleted) info.groupTopic.topic else "",
+                topicId = if (info.hasGroupTopic()) info.groupTopic.topicID else "",
+                isAnnounce = info.hasGroupAnnounce() && info.groupAnnounce.isAnnounce,
+                isLocked = info.hasGroupLocked() && info.groupLocked.isLocked,
+                ephemeralSec = ephSec,
+                inviteLink = inviteLink,
+                participants = sortedParticipants,
+                iAmAdmin = iAmAdmin,
+            )
+        )
+    }
+
+    suspend fun updateGroupParticipants(
+        groupJidRaw: String,
+        participantJids: List<String>,
+        action: String,
+    ): Result<Unit> = withContext(Dispatchers.IO) {
+        val gJid = normalizeJid(groupJidRaw)
+        val cleanTargets = participantJids.map { normalizeJid(it) }.filter { it.isNotBlank() }
+        if (!gJid.endsWith("@g.us") || cleanTargets.isEmpty()) {
+            return@withContext Result.failure(IllegalArgumentException("Invalid group or participants"))
+        }
+        if (!NeonizeBridge.isConnected(sessionUuid)) {
+            return@withContext Result.failure(IllegalStateException("WhatsApp not connected"))
+        }
+        NeonizeBridge.updateGroupParticipants(sessionUuid, gJid, cleanTargets, action).map { Unit }
+    }
+
+    suspend fun setGroupSubject(groupJidRaw: String, name: String): Result<Unit> = withContext(Dispatchers.IO) {
+        val gJid = normalizeJid(groupJidRaw)
+        val clean = name.trim()
+        if (!gJid.endsWith("@g.us") || clean.isEmpty()) {
+            return@withContext Result.failure(IllegalArgumentException("Group name cannot be empty"))
+        }
+        if (!NeonizeBridge.isConnected(sessionUuid)) {
+            return@withContext Result.failure(IllegalStateException("WhatsApp not connected"))
+        }
+        val err = NeonizeBridge.setGroupName(sessionUuid, gJid, clean)
+        if (!err.isNullOrBlank()) return@withContext Result.failure(IllegalStateException(err))
+        db.chatDao().upsertChat(jidRaw = gJid, name = clean, isGroup = true)
+        Result.success(Unit)
+    }
+
+    suspend fun setGroupDescription(
+        groupJidRaw: String,
+        previousTopicId: String,
+        description: String,
+    ): Result<Unit> = withContext(Dispatchers.IO) {
+        val gJid = normalizeJid(groupJidRaw)
+        if (!gJid.endsWith("@g.us")) return@withContext Result.failure(IllegalArgumentException("Not a group"))
+        if (!NeonizeBridge.isConnected(sessionUuid)) {
+            return@withContext Result.failure(IllegalStateException("WhatsApp not connected"))
+        }
+        val err = NeonizeBridge.setGroupTopic(
+            uuid = sessionUuid,
+            groupJid = gJid,
+            previousTopicId = previousTopicId,
+            topic = description.trim(),
+        )
+        if (!err.isNullOrBlank()) Result.failure(IllegalStateException(err)) else Result.success(Unit)
+    }
+
+    suspend fun setGroupAnnounceOnly(groupJidRaw: String, announceOnly: Boolean): Result<Unit> =
+        withContext(Dispatchers.IO) {
+            val gJid = normalizeJid(groupJidRaw)
+            if (!NeonizeBridge.isConnected(sessionUuid)) {
+                return@withContext Result.failure(IllegalStateException("WhatsApp not connected"))
+            }
+            val err = NeonizeBridge.setGroupAnnounce(sessionUuid, gJid, announceOnly)
+            if (!err.isNullOrBlank()) Result.failure(IllegalStateException(err)) else Result.success(Unit)
+        }
+
+    suspend fun setGroupEditLocked(groupJidRaw: String, locked: Boolean): Result<Unit> =
+        withContext(Dispatchers.IO) {
+            val gJid = normalizeJid(groupJidRaw)
+            if (!NeonizeBridge.isConnected(sessionUuid)) {
+                return@withContext Result.failure(IllegalStateException("WhatsApp not connected"))
+            }
+            val err = NeonizeBridge.setGroupLocked(sessionUuid, gJid, locked)
+            if (!err.isNullOrBlank()) Result.failure(IllegalStateException(err)) else Result.success(Unit)
+        }
+
+    suspend fun leaveGroupAndCleanup(groupJidRaw: String): Result<Unit> = withContext(Dispatchers.IO) {
+        val gJid = normalizeJid(groupJidRaw)
+        if (!NeonizeBridge.isConnected(sessionUuid)) {
+            return@withContext Result.failure(IllegalStateException("WhatsApp not connected"))
+        }
+        val err = NeonizeBridge.leaveGroup(sessionUuid, gJid)
+        if (!err.isNullOrBlank()) return@withContext Result.failure(IllegalStateException(err))
+        Result.success(Unit)
     }
 
     private suspend fun handleJoinedGroupEvent(payload: ByteArray) {

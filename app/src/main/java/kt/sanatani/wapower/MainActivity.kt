@@ -77,6 +77,7 @@ import kt.sanatani.wapower.ui.screens.CallsScreen
 import kt.sanatani.wapower.ui.screens.ChatDetailScreen
 import kt.sanatani.wapower.ui.screens.ChatsScreen
 import kt.sanatani.wapower.ui.screens.ConnectScreen
+import kt.sanatani.wapower.ui.screens.ContactAndGroupInfoScreen
 import kt.sanatani.wapower.ui.screens.ContactsScreen
 import kt.sanatani.wapower.ui.screens.SettingsScreen
 import kt.sanatani.wapower.ui.screens.ToolsScreen
@@ -111,6 +112,7 @@ class MainActivity : ComponentActivity() {
                 val callDeck by callController.deckState.collectAsStateWithLifecycle()
                 val callHistory by callController.callHistory.collectAsStateWithLifecycle(initialValue = emptyList())
                 val powerState by WaClientManager.powerState.collectAsStateWithLifecycle()
+                val blockedContacts by repo.blockedContacts.collectAsStateWithLifecycle(initialValue = emptyList())
                 val antiDeleteCount by repo.antiDeleteHandler.interceptedCount.collectAsStateWithLifecycle()
                 val antiViewOnceCount by repo.antiViewOnceHandler.savedCount.collectAsStateWithLifecycle()
                 val reminders by repo.reminderFeature.reminders.collectAsStateWithLifecycle()
@@ -118,6 +120,9 @@ class MainActivity : ComponentActivity() {
                 val scope = rememberCoroutineScope()
                 var currentTab by rememberSaveable { mutableStateOf(MainTab.CHATS) }
                 var activeChatJid by rememberSaveable { mutableStateOf<String?>(null) }
+                var activeChatHighlightMsgId by rememberSaveable { mutableStateOf<String?>(null) }
+                var activeChatOpenSearch by rememberSaveable { mutableStateOf(false) }
+                var showChatInfoForJid by rememberSaveable { mutableStateOf<String?>(null) }
                 var showConnectionPage by rememberSaveable { mutableStateOf(false) }
 
                 // Auto-start foreground engine if a saved session already exists and App DND is OFF
@@ -135,9 +140,18 @@ class MainActivity : ComponentActivity() {
                     state.phase == ConnectionPhase.CONNECTED ||
                     state.phase == ConnectionPhase.READY
 
-                BackHandler(enabled = activeChatJid != null || (showConnectionPage && isPairedOrHasSession)) {
+                BackHandler(
+                    enabled = showChatInfoForJid != null ||
+                        activeChatJid != null ||
+                        (showConnectionPage && isPairedOrHasSession)
+                ) {
                     when {
-                        activeChatJid != null -> activeChatJid = null
+                        showChatInfoForJid != null -> showChatInfoForJid = null
+                        activeChatJid != null -> {
+                            activeChatJid = null
+                            activeChatHighlightMsgId = null
+                            activeChatOpenSearch = false
+                        }
                         showConnectionPage && isPairedOrHasSession -> showConnectionPage = false
                     }
                 }
@@ -154,6 +168,7 @@ class MainActivity : ComponentActivity() {
 
                 val rootKey = when {
                     !isPairedOrHasSession || showConnectionPage -> "connect"
+                    showChatInfoForJid != null -> "info:${showChatInfoForJid}"
                     activeChatJid != null -> "chat:${activeChatJid}"
                     else -> "home"
                 }
@@ -164,11 +179,11 @@ class MainActivity : ComponentActivity() {
                         transitionSpec = {
                             val dur = 220
                             when {
-                                targetState.startsWith("chat:") -> {
+                                targetState.startsWith("chat:") || targetState.startsWith("info:") -> {
                                     (slideInHorizontally(tween(dur, easing = FastOutSlowInEasing)) { it / 4 } + fadeIn(tween(dur)))
                                         .togetherWith(fadeOut(tween(140)))
                                 }
-                                initialState.startsWith("chat:") -> {
+                                initialState.startsWith("chat:") || initialState.startsWith("info:") -> {
                                     fadeIn(tween(180))
                                         .togetherWith(slideOutHorizontally(tween(dur, easing = FastOutSlowInEasing)) { it / 4 } + fadeOut(tween(160)))
                                 }
@@ -209,6 +224,81 @@ class MainActivity : ComponentActivity() {
                                 )
                             }
 
+                            targetKey.startsWith("info:") -> {
+                                val jid = targetKey.removePrefix("info:")
+                                val chatRow by repo.observeChat(jid).collectAsStateWithLifecycle(initialValue = null)
+                                val messages by repo.observeMessages(jid).collectAsStateWithLifecycle(initialValue = emptyList())
+                                val starredMsgs by repo.observeChatStarredMessages(jid).collectAsStateWithLifecycle(initialValue = emptyList())
+                                val profileHist by repo.observeProfileHistory(jid).collectAsStateWithLifecycle(initialValue = emptyList())
+                                val blockedSet = remember(blockedContacts) { blockedContacts.map { it.jid }.toSet() }
+
+                                ContactAndGroupInfoScreen(
+                                    chatJid = jid,
+                                    selfJid = state.selfJid.orEmpty(),
+                                    chatRow = chatRow,
+                                    messages = messages,
+                                    starredMessages = starredMsgs,
+                                    profileHistory = profileHist,
+                                    blockedJids = blockedSet,
+                                    allContacts = contacts,
+                                    onBack = { showChatInfoForJid = null },
+                                    onOpenSearchInChat = {
+                                        showChatInfoForJid = null
+                                        activeChatHighlightMsgId = null
+                                        activeChatOpenSearch = true
+                                        activeChatJid = jid
+                                    },
+                                    onPlaceVoiceCall = {
+                                        showChatInfoForJid = null
+                                        activeChatJid = null
+                                        callController.placeCall(jid, isVideo = false)
+                                        currentTab = MainTab.CALLS
+                                    },
+                                    onPlaceVideoCall = {
+                                        showChatInfoForJid = null
+                                        activeChatJid = null
+                                        callController.placeCall(jid, isVideo = true)
+                                        currentTab = MainTab.CALLS
+                                    },
+                                    onMuteChatFor = { secs -> repo.setChatMutedFor(jid, secs) },
+                                    onSetDisappearingTimer = { secs -> repo.setChatDisappearingTimer(jid, secs) },
+                                    onToggleBlock = { block -> repo.setUserBlocked(jid, block) },
+                                    onFetchUserAbout = { repo.fetchContactInfoAndRefresh(jid) },
+                                    onFetchGroupInfo = {
+                                        repo.fetchGroupInfoDetails(jid, state.selfJid.orEmpty(), fetchInviteLink = true)
+                                    },
+                                    onUpdateGroupParticipants = { members, action ->
+                                        repo.updateGroupParticipants(jid, members, action)
+                                    },
+                                    onSetGroupName = { name -> repo.setGroupSubject(jid, name) },
+                                    onSetGroupTopic = { prevId, topic -> repo.setGroupDescription(jid, prevId, topic) },
+                                    onSetGroupAnnounce = { announceOnly -> repo.setGroupAnnounceOnly(jid, announceOnly) },
+                                    onSetGroupLocked = { locked -> repo.setGroupEditLocked(jid, locked) },
+                                    onLeaveGroup = {
+                                        val res = repo.leaveGroupAndCleanup(jid)
+                                        if (res.isSuccess) {
+                                            activeChatJid = null
+                                        }
+                                        res
+                                    },
+                                    onOpenPrivateChat = { memberJid ->
+                                        showChatInfoForJid = null
+                                        activeChatHighlightMsgId = null
+                                        activeChatOpenSearch = false
+                                        scope.launch {
+                                            val resolved = repo.openOrCreateQuickChat(memberJid)
+                                            if (resolved.isNotBlank()) activeChatJid = resolved
+                                        }
+                                    },
+                                    onJumpToMessage = { msgId ->
+                                        showChatInfoForJid = null
+                                        activeChatOpenSearch = false
+                                        activeChatHighlightMsgId = msgId
+                                        activeChatJid = jid
+                                    },
+                                )
+                            }
+
                             targetKey.startsWith("chat:") -> {
                                 val jid = targetKey.removePrefix("chat:")
                                 val chatRow by repo.observeChat(jid).collectAsStateWithLifecycle(initialValue = null)
@@ -226,7 +316,18 @@ class MainActivity : ComponentActivity() {
                                     ghostConfig = state.ghostConfig,
                                     blueTickAfterReply = jid in powerState.blueTickAfterReplyJids,
                                     chatGhostReadAlways = jid in powerState.chatGhostReadAlwaysJids,
-                                    onBack = { activeChatJid = null },
+                                    initialHighlightMsgId = activeChatHighlightMsgId,
+                                    initialSearchOpen = activeChatOpenSearch,
+                                    onClearHighlight = {
+                                        activeChatHighlightMsgId = null
+                                        activeChatOpenSearch = false
+                                    },
+                                    onOpenInfo = { showChatInfoForJid = jid },
+                                    onBack = {
+                                        activeChatJid = null
+                                        activeChatHighlightMsgId = null
+                                        activeChatOpenSearch = false
+                                    },
                                     onSendText = { text, quotedId ->
                                         repo.sendTextMessage(jid, text, quotedId)
                                     },
@@ -346,11 +447,25 @@ class MainActivity : ComponentActivity() {
                                                     onToggleAppDnd = { enabled -> WaClientManager.setAppDnd(enabled) },
                                                     onToggleHideChat = { jid, hidden -> WaClientManager.setChatHidden(jid, hidden) },
                                                     onSetVaultPin = { pin -> WaClientManager.setVaultPin(pin) },
-                                                    onOpenChat = { jid -> activeChatJid = jid },
+                                                    onOpenChat = { jid ->
+                                                        activeChatHighlightMsgId = null
+                                                        activeChatOpenSearch = false
+                                                        activeChatJid = jid
+                                                    },
+                                                    onOpenChatAtMessage = { jid, msgId ->
+                                                        activeChatOpenSearch = false
+                                                        activeChatHighlightMsgId = msgId
+                                                        activeChatJid = jid
+                                                    },
+                                                    onSearchMessagesGlobal = { q -> repo.searchMessagesGlobal(q) },
                                                     onOpenQuickChat = { target ->
                                                         scope.launch {
                                                             val jid = repo.openOrCreateQuickChat(target)
-                                                            if (jid.isNotBlank()) activeChatJid = jid
+                                                            if (jid.isNotBlank()) {
+                                                                activeChatHighlightMsgId = null
+                                                                activeChatOpenSearch = false
+                                                                activeChatJid = jid
+                                                            }
                                                         }
                                                     },
                                                     onQuickDialCall = { target, isVideo ->
@@ -367,8 +482,17 @@ class MainActivity : ComponentActivity() {
                                                     onToggleMute = { jid, mute ->
                                                         scope.launch { repo.setChatMuted(jid, mute) }
                                                     },
+                                                    onMuteChatFor = { jid, secs ->
+                                                        scope.launch { repo.setChatMutedFor(jid, secs) }
+                                                    },
                                                     onMarkRead = { jid ->
                                                         scope.launch { repo.markChatRead(jid, force = true) }
+                                                    },
+                                                    onMarkUnread = { jid ->
+                                                        scope.launch { repo.markChatUnread(jid) }
+                                                    },
+                                                    onDeleteChat = { jid ->
+                                                        scope.launch { repo.deleteChatLocal(jid) }
                                                     },
                                                     onRequestAvatar = { jid ->
                                                         repo.fetchProfileAvatarIfNeeded(jid)
