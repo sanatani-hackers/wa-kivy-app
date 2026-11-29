@@ -62,8 +62,11 @@ import androidx.compose.ui.unit.sp
 import kt.sanatani.wapower.core.SyncState
 import kt.sanatani.wapower.db.ChatListRow
 import kt.sanatani.wapower.ui.components.WaAvatar
+import kt.sanatani.wapower.ui.components.WaTabHeader
 import kt.sanatani.wapower.ui.components.formatShortTime
+import kt.sanatani.wapower.ui.components.waTextFieldColors
 import kt.sanatani.wapower.ui.theme.WaColors
+import kt.sanatani.wapower.ui.theme.WaDimens
 import kt.sanatani.wapower.ui.theme.WaShapes
 
 enum class ChatFilter(val label: String) {
@@ -116,43 +119,31 @@ fun ChatsScreen(
             .fillMaxSize()
             .background(WaColors.Background),
     ) {
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 16.dp, vertical = 14.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.SpaceBetween,
-        ) {
-            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                Text(
-                    text = "Chats",
-                    style = MaterialTheme.typography.headlineMedium,
-                    color = WaColors.TextPrimary,
+        WaTabHeader(
+            title = "Chats",
+            subtitle = when {
+                totalUnread > 0 -> "$totalUnread unread"
+                syncState == SyncState.READY -> "${activeChats.size} conversations"
+                else -> "Syncing ${syncState.name.lowercase().replace('_', ' ')}"
+            },
+            trailing = {
+                Box(
+                    modifier = Modifier
+                        .size(8.dp)
+                        .clip(CircleShape)
+                        .background(if (syncState == SyncState.READY) WaColors.Primary else WaColors.Warning),
                 )
-                Text(
-                    text = when {
-                        totalUnread > 0 -> "$totalUnread unread"
-                        syncState == SyncState.READY -> "${activeChats.size} conversations"
-                        else -> "Syncing ${syncState.name.lowercase().replace('_', ' ')}"
-                    },
-                    style = MaterialTheme.typography.labelMedium,
-                    color = WaColors.TextSecondary,
-                )
-            }
-            Box(
-                modifier = Modifier
-                    .size(8.dp)
-                    .clip(CircleShape)
-                    .background(if (syncState == SyncState.READY) WaColors.Primary else WaColors.Warning),
-            )
-        }
+            },
+        )
+
+        Spacer(Modifier.height(10.dp))
 
         OutlinedTextField(
             value = query,
             onValueChange = { query = it },
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 16.dp),
+                .padding(horizontal = WaDimens.ScreenHorizontal),
             singleLine = true,
             placeholder = { Text("Search", color = WaColors.TextMuted) },
             leadingIcon = {
@@ -176,19 +167,12 @@ fun ChatsScreen(
                 }
             },
             shape = RoundedCornerShape(WaShapes.InputRadius),
-            colors = OutlinedTextFieldDefaults.colors(
-                focusedContainerColor = WaColors.InputBackground,
-                unfocusedContainerColor = WaColors.InputBackground,
-                focusedBorderColor = WaColors.Primary,
-                unfocusedBorderColor = WaColors.CardBorder,
-                focusedTextColor = WaColors.TextPrimary,
-                unfocusedTextColor = WaColors.TextPrimary,
-            ),
+            colors = waTextFieldColors(),
         )
 
         LazyRow(
-            contentPadding = PaddingValues(horizontal = 16.dp, vertical = 10.dp),
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            contentPadding = PaddingValues(horizontal = WaDimens.ScreenHorizontal, vertical = 10.dp),
+            horizontalArrangement = Arrangement.spacedBy(WaDimens.CompactGap),
         ) {
             items(ChatFilter.entries, key = { it.name }) { item ->
                 val selected = filter == item

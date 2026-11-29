@@ -69,6 +69,17 @@ object WaShapes {
     val BorderWidth = 1.dp
 }
 
+object WaDimens {
+    val ScreenHorizontal = 16.dp
+    val SectionGap = 14.dp
+    val CardPadding = 16.dp
+    val RowGap = 10.dp
+    val CompactGap = 8.dp
+    val ButtonHeight = 46.dp
+    val CompactButtonHeight = 40.dp
+    val MinTouchTarget = 48.dp
+}
+
 private val ObsidianImperialColorScheme = darkColorScheme(
     primary = WaColors.Primary,
     onPrimary = WaColors.ButtonText,

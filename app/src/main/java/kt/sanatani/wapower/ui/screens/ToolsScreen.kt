@@ -3,19 +3,15 @@ package kt.sanatani.wapower.ui.screens
 import android.net.Uri
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
@@ -30,24 +26,14 @@ import androidx.compose.material.icons.rounded.Restore
 import androidx.compose.material.icons.rounded.Shield
 import androidx.compose.material.icons.rounded.Visibility
 import androidx.compose.material.icons.rounded.VisibilityOff
-import androidx.compose.material3.Button
-import androidx.compose.material3.ButtonDefaults
-import androidx.compose.material3.Card
-import androidx.compose.material3.CardDefaults
-import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.OutlinedTextFieldDefaults
-import androidx.compose.material3.Switch
-import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -58,7 +44,6 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.text.style.TextOverflow
@@ -73,8 +58,15 @@ import kt.sanatani.wapower.features.CallGuardConfig
 import kt.sanatani.wapower.features.CallGuardMode
 import kt.sanatani.wapower.features.PowerToolsState
 import kt.sanatani.wapower.features.ReminderItem
+import kt.sanatani.wapower.ui.components.WaPrimaryButton
+import kt.sanatani.wapower.ui.components.WaSecondaryButton
+import kt.sanatani.wapower.ui.components.WaSectionCard
+import kt.sanatani.wapower.ui.components.WaSwitchRow
+import kt.sanatani.wapower.ui.components.WaTabHeader
 import kt.sanatani.wapower.ui.components.formatShortTime
+import kt.sanatani.wapower.ui.components.waTextFieldColors
 import kt.sanatani.wapower.ui.theme.WaColors
+import kt.sanatani.wapower.ui.theme.WaDimens
 import kt.sanatani.wapower.ui.theme.WaShapes
 
 @Composable
@@ -152,73 +144,66 @@ fun ToolsScreen(
         }
     }
 
-    LazyColumn(
+    Column(
         modifier = Modifier
             .fillMaxSize()
             .background(WaColors.Background),
-        contentPadding = PaddingValues(16.dp),
-        verticalArrangement = Arrangement.spacedBy(16.dp),
     ) {
-        item(key = "tools_hdr") {
-            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                Text(
-                    text = "Tools",
-                    style = MaterialTheme.typography.headlineMedium,
-                    color = WaColors.TextPrimary,
-                )
-                Text(
-                    text = "Built-in protection, universal AI, Call Guard & backup",
-                    style = MaterialTheme.typography.labelMedium,
-                    color = WaColors.TextSecondary,
-                )
-            }
-        }
+        WaTabHeader(
+            title = "Tools",
+            subtitle = "Protection, Universal AI, Call Guard & backup",
+        )
 
-        // 1. Anti-Delete & Anti-ViewOnce
-        item(key = "tools_anti") {
-            ToolsCard(title = "Message protection", icon = Icons.Rounded.Shield) {
-                ToolSwitchRow(
-                    title = "Anti-delete & edits",
-                    subtitle = "Preserve deleted/edited originals inline ($antiDeleteCount caught)",
-                    checked = powerState.anti.antiDeleteEnabled,
-                    onCheckedChange = { v -> onUpdateAnti { it.copy(antiDeleteEnabled = v) } },
-                )
-                ToolSwitchRow(
-                    title = "Anti-delete alerts",
-                    subtitle = "Post notification when a message is revoked",
-                    checked = powerState.anti.antiDeleteNotify,
-                    onCheckedChange = { v -> onUpdateAnti { it.copy(antiDeleteNotify = v) } },
-                )
-                ToolSwitchRow(
-                    title = "Anti-view-once",
-                    subtitle = "Auto-save view-once media locally ($antiViewOnceCount unlocked)",
-                    checked = powerState.anti.antiViewOnceEnabled,
-                    onCheckedChange = { v -> onUpdateAnti { it.copy(antiViewOnceEnabled = v) } },
-                )
+        LazyColumn(
+            modifier = Modifier.fillMaxSize(),
+            contentPadding = PaddingValues(horizontal = WaDimens.ScreenHorizontal, vertical = 12.dp),
+            verticalArrangement = Arrangement.spacedBy(WaDimens.SectionGap),
+        ) {
+            // 1. Anti-Delete & Anti-ViewOnce
+            item(key = "tools_anti") {
+                WaSectionCard(title = "Message protection", icon = Icons.Rounded.Shield) {
+                    WaSwitchRow(
+                        title = "Anti-delete & edits",
+                        subtitle = "Preserve deleted/edited originals inline ($antiDeleteCount caught)",
+                        checked = powerState.anti.antiDeleteEnabled,
+                        onCheckedChange = { v -> onUpdateAnti { it.copy(antiDeleteEnabled = v) } },
+                    )
+                    WaSwitchRow(
+                        title = "Anti-delete alerts",
+                        subtitle = "Post notification when a message is revoked",
+                        checked = powerState.anti.antiDeleteNotify,
+                        onCheckedChange = { v -> onUpdateAnti { it.copy(antiDeleteNotify = v) } },
+                    )
+                    WaSwitchRow(
+                        title = "Anti-view-once",
+                        subtitle = "Auto-save view-once media locally ($antiViewOnceCount unlocked)",
+                        checked = powerState.anti.antiViewOnceEnabled,
+                        onCheckedChange = { v -> onUpdateAnti { it.copy(antiViewOnceEnabled = v) } },
+                    )
+                }
             }
-        }
 
-        // 2. Universal AI Assistant
-        item(key = "tools_ai") {
-            ToolsCard(title = "Universal AI assistant (!ai)", icon = Icons.Rounded.AutoAwesome) {
-                ToolSwitchRow(
-                    title = "Enable AI engine",
-                    subtitle = "Supports OpenAI, Anthropic, and Gemini formats",
-                    checked = powerState.ai.enabled,
-                    onCheckedChange = { v -> onUpdateAi { it.copy(enabled = v) } },
-                )
-                ToolSwitchRow(
-                    title = "Auto-reply DMs",
-                    subtitle = "Reply automatically to private incoming texts",
-                    checked = powerState.ai.autoReplyDms,
-                    onCheckedChange = { v -> onUpdateAi { it.copy(autoReplyDms = v) } },
-                )
-                ToolSwitchRow(
-                    title = "Allow !ai from contacts",
-                    subtitle = "Let others trigger !ai in chats",
-                    checked = powerState.ai.allowFromOthers,
-                    onCheckedChange = { v -> onUpdateAi { it.copy(allowFromOthers = v) } },
-                )
+            // 2. Universal AI Assistant
+            item(key = "tools_ai") {
+                WaSectionCard(title = "Universal AI assistant (!ai)", icon = Icons.Rounded.AutoAwesome) {
+                    WaSwitchRow(
+                        title = "Enable AI engine",
+                        subtitle = "Supports OpenAI, Anthropic, and Gemini formats",
+                        checked = powerState.ai.enabled,
+                        onCheckedChange = { v -> onUpdateAi { it.copy(enabled = v) } },
+                    )
+                    WaSwitchRow(
+                        title = "Auto-reply DMs",
+                        subtitle = "Reply automatically to private incoming texts",
+                        checked = powerState.ai.autoReplyDms,
+                        onCheckedChange = { v -> onUpdateAi { it.copy(autoReplyDms = v) } },
+                    )
+                    WaSwitchRow(
+                        title = "Allow !ai from contacts",
+                        subtitle = "Let others trigger !ai in chats",
+                        checked = powerState.ai.allowFromOthers,
+                        onCheckedChange = { v -> onUpdateAi { it.copy(allowFromOthers = v) } },
+                    )
 
                 Text("Provider format", style = MaterialTheme.typography.labelMedium, color = WaColors.TextSecondary)
                 LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -262,7 +247,7 @@ fun ToolsScreen(
                         }
                     },
                     shape = RoundedCornerShape(WaShapes.InputRadius),
-                    colors = toolsInputColors(),
+                    colors = waTextFieldColors(),
                 )
                 ToolsTextField(
                     value = model,
@@ -280,9 +265,11 @@ fun ToolsScreen(
 
                 Row(
                     modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    horizontalArrangement = Arrangement.spacedBy(WaDimens.RowGap),
                 ) {
-                    Button(
+                    WaPrimaryButton(
+                        text = "Save AI",
+                        modifier = Modifier.weight(1f),
                         onClick = {
                             onUpdateAi {
                                 it.copy(
@@ -294,16 +281,12 @@ fun ToolsScreen(
                             }
                             aiTestOutput = "AI settings saved"
                         },
+                    )
+                    WaSecondaryButton(
+                        text = "Test AI",
+                        loading = aiTestBusy,
+                        enabled = !aiTestBusy,
                         modifier = Modifier.weight(1f),
-                        colors = ButtonDefaults.buttonColors(
-                            containerColor = WaColors.ButtonBackground,
-                            contentColor = WaColors.ButtonText,
-                        ),
-                        shape = RoundedCornerShape(WaShapes.ButtonRadius),
-                    ) {
-                        Text("Save AI", fontWeight = FontWeight.Medium)
-                    }
-                    OutlinedButton(
                         onClick = {
                             onUpdateAi {
                                 it.copy(
@@ -321,17 +304,7 @@ fun ToolsScreen(
                                 aiTestOutput = res.getOrElse { "Error: ${it.message}" }
                             }
                         },
-                        enabled = !aiTestBusy,
-                        modifier = Modifier.weight(1f),
-                        border = BorderStroke(WaShapes.BorderWidth, WaColors.CardBorder),
-                        shape = RoundedCornerShape(WaShapes.ButtonRadius),
-                    ) {
-                        if (aiTestBusy) {
-                            CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp, color = WaColors.Primary)
-                        } else {
-                            Text("Test AI", color = WaColors.TextPrimary)
-                        }
-                    }
+                    )
                 }
                 if (aiTestOutput.isNotBlank()) {
                     Text(
@@ -345,7 +318,7 @@ fun ToolsScreen(
 
         // 3. Call Guard
         item(key = "tools_call_guard") {
-            ToolsCard(title = "Call Guard & Auto-DJ", icon = Icons.Rounded.Shield) {
+            WaSectionCard(title = "Call Guard & Auto-DJ", icon = Icons.Rounded.Shield) {
                 Text("Incoming voice policy", style = MaterialTheme.typography.labelMedium, color = WaColors.TextSecondary)
                 LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     items(CallGuardMode.entries, key = { "cgv_${it.name}" }) { mode ->
@@ -400,7 +373,9 @@ fun ToolsScreen(
                     label = "Auto-reply DM on reject (optional)",
                     placeholder = "Busy right now, text me",
                 )
-                OutlinedButton(
+                WaSecondaryButton(
+                    text = "Save Call Guard text",
+                    modifier = Modifier.fillMaxWidth(),
                     onClick = {
                         onUpdateCallGuard {
                             it.copy(
@@ -410,18 +385,13 @@ fun ToolsScreen(
                             )
                         }
                     },
-                    modifier = Modifier.fillMaxWidth(),
-                    border = BorderStroke(WaShapes.BorderWidth, WaColors.CardBorder),
-                    shape = RoundedCornerShape(WaShapes.ButtonRadius),
-                ) {
-                    Text("Save Call Guard text", color = WaColors.TextPrimary)
-                }
+                )
 
                 HorizontalDivider(color = WaColors.Divider)
 
                 Row(
                     modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    horizontalArrangement = Arrangement.spacedBy(WaDimens.CompactGap),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     OutlinedTextField(
@@ -431,17 +401,20 @@ fun ToolsScreen(
                         singleLine = true,
                         placeholder = { Text("Add VIP number", color = WaColors.TextMuted) },
                         shape = RoundedCornerShape(WaShapes.InputRadius),
-                        colors = toolsInputColors(),
+                        colors = waTextFieldColors(),
                     )
-                    IconButton(onClick = {
-                        val clean = vipInput.filter { it.isDigit() }
-                        if (clean.length >= 6) {
-                            onUpdateCallGuard { it.copy(vipNumbers = (it.vipNumbers + clean).distinct()) }
-                            vipInput = ""
-                        }
-                    }) {
-                        Icon(Icons.Rounded.Add, contentDescription = "Add VIP", tint = WaColors.Primary)
-                    }
+                    WaSecondaryButton(
+                        text = "VIP",
+                        icon = Icons.Rounded.Add,
+                        compact = true,
+                        onClick = {
+                            val clean = vipInput.filter { it.isDigit() }
+                            if (clean.length >= 6) {
+                                onUpdateCallGuard { it.copy(vipNumbers = (it.vipNumbers + clean).distinct()) }
+                                vipInput = ""
+                            }
+                        },
+                    )
                 }
                 if (powerState.callGuard.vipNumbers.isNotEmpty()) {
                     LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -464,7 +437,7 @@ fun ToolsScreen(
 
                 Row(
                     modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    horizontalArrangement = Arrangement.spacedBy(WaDimens.CompactGap),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     OutlinedTextField(
@@ -474,17 +447,22 @@ fun ToolsScreen(
                         singleLine = true,
                         placeholder = { Text("Add blocked number", color = WaColors.TextMuted) },
                         shape = RoundedCornerShape(WaShapes.InputRadius),
-                        colors = toolsInputColors(),
+                        colors = waTextFieldColors(),
                     )
-                    IconButton(onClick = {
-                        val clean = blockInput.filter { it.isDigit() }
-                        if (clean.length >= 6) {
-                            onUpdateCallGuard { it.copy(blockedNumbers = (it.blockedNumbers + clean).distinct()) }
-                            blockInput = ""
-                        }
-                    }) {
-                        Icon(Icons.Rounded.Add, contentDescription = "Add Blocked", tint = WaColors.Danger)
-                    }
+                    WaSecondaryButton(
+                        text = "Block",
+                        icon = Icons.Rounded.Add,
+                        iconTint = WaColors.Danger,
+                        textColor = WaColors.Danger,
+                        compact = true,
+                        onClick = {
+                            val clean = blockInput.filter { it.isDigit() }
+                            if (clean.length >= 6) {
+                                onUpdateCallGuard { it.copy(blockedNumbers = (it.blockedNumbers + clean).distinct()) }
+                                blockInput = ""
+                            }
+                        },
+                    )
                 }
                 if (powerState.callGuard.blockedNumbers.isNotEmpty()) {
                     LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -509,20 +487,20 @@ fun ToolsScreen(
 
         // 4. Auto-Responder & Commands
         item(key = "tools_responder") {
-            ToolsCard(title = "Auto-responder & !commands", icon = Icons.Rounded.AutoAwesome) {
-                ToolSwitchRow(
+            WaSectionCard(title = "Auto-responder & !commands", icon = Icons.Rounded.AutoAwesome) {
+                WaSwitchRow(
                     title = "Built-in !commands",
                     subtitle = "!ping, !stats, !echo, !ai, !yt, !call, !help",
                     checked = powerState.responder.commandsEnabled,
                     onCheckedChange = { v -> onUpdateResponder { it.copy(commandsEnabled = v) } },
                 )
-                ToolSwitchRow(
+                WaSwitchRow(
                     title = "Allow commands from contacts",
                     subtitle = "Permit others to run !ping / !stats / !help",
                     checked = powerState.responder.allowCommandsFromOthers,
                     onCheckedChange = { v -> onUpdateResponder { it.copy(allowCommandsFromOthers = v) } },
                 )
-                ToolSwitchRow(
+                WaSwitchRow(
                     title = "Keyword auto-reply",
                     subtitle = "Match incoming messages (10s per-chat cooldown)",
                     checked = powerState.responder.autoReplyEnabled,
@@ -543,9 +521,11 @@ fun ToolsScreen(
                 )
                 Row(
                     modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    horizontalArrangement = Arrangement.spacedBy(WaDimens.RowGap),
                 ) {
-                    OutlinedButton(
+                    WaSecondaryButton(
+                        text = "Add rule",
+                        modifier = Modifier.weight(1f),
                         onClick = {
                             val k = kwInput.trim()
                             val r = repInput.trim()
@@ -557,13 +537,11 @@ fun ToolsScreen(
                                 repInput = ""
                             }
                         },
+                    )
+                    WaSecondaryButton(
+                        text = "+Greetings",
+                        textColor = WaColors.Primary,
                         modifier = Modifier.weight(1f),
-                        border = BorderStroke(WaShapes.BorderWidth, WaColors.CardBorder),
-                        shape = RoundedCornerShape(WaShapes.ButtonRadius),
-                    ) {
-                        Text("Add rule", color = WaColors.TextPrimary)
-                    }
-                    OutlinedButton(
                         onClick = {
                             val defaults = listOf(
                                 AutoReplyRule("hi", "Hey! How can I help?", exact = true),
@@ -577,12 +555,7 @@ fun ToolsScreen(
                                 cur.copy(rules = merged)
                             }
                         },
-                        modifier = Modifier.weight(1f),
-                        border = BorderStroke(WaShapes.BorderWidth, WaColors.CardBorder),
-                        shape = RoundedCornerShape(WaShapes.ButtonRadius),
-                    ) {
-                        Text("+Greetings", color = WaColors.Primary)
-                    }
+                    )
                 }
 
                 for (rule in powerState.responder.rules) {
@@ -618,7 +591,7 @@ fun ToolsScreen(
 
         // 5. Session Backup & Restore
         item(key = "tools_backup") {
-            ToolsCard(title = "Session backup & restore", icon = Icons.Rounded.Backup) {
+            WaSectionCard(title = "Session backup & restore", icon = Icons.Rounded.Backup) {
                 Text(
                     text = "Exports WhatsApp keys, Room chat DB, and Tools settings to a single ZIP snapshot.",
                     style = MaterialTheme.typography.bodyMedium,
@@ -626,33 +599,23 @@ fun ToolsScreen(
                 )
                 Row(
                     modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    horizontalArrangement = Arrangement.spacedBy(WaDimens.RowGap),
                 ) {
-                    Button(
+                    WaPrimaryButton(
+                        text = "Export ZIP",
+                        icon = Icons.Rounded.Backup,
+                        enabled = !backupBusy,
+                        loading = backupBusy,
+                        modifier = Modifier.weight(1f),
                         onClick = { exportLauncher.launch("wa-power-backup.zip") },
+                    )
+                    WaSecondaryButton(
+                        text = "Restore",
+                        icon = Icons.Rounded.Restore,
                         enabled = !backupBusy,
                         modifier = Modifier.weight(1f),
-                        colors = ButtonDefaults.buttonColors(
-                            containerColor = WaColors.ButtonBackground,
-                            contentColor = WaColors.ButtonText,
-                        ),
-                        shape = RoundedCornerShape(WaShapes.ButtonRadius),
-                    ) {
-                        Icon(Icons.Rounded.Backup, contentDescription = null, modifier = Modifier.size(16.dp))
-                        Spacer(Modifier.width(6.dp))
-                        Text("Export ZIP")
-                    }
-                    OutlinedButton(
                         onClick = { importLauncher.launch(arrayOf("application/zip", "application/octet-stream", "*/*")) },
-                        enabled = !backupBusy,
-                        modifier = Modifier.weight(1f),
-                        border = BorderStroke(WaShapes.BorderWidth, WaColors.CardBorder),
-                        shape = RoundedCornerShape(WaShapes.ButtonRadius),
-                    ) {
-                        Icon(Icons.Rounded.Restore, contentDescription = null, tint = WaColors.Primary, modifier = Modifier.size(16.dp))
-                        Spacer(Modifier.width(6.dp))
-                        Text("Restore", color = WaColors.TextPrimary)
-                    }
+                    )
                 }
                 if (backupNote.isNotBlank()) {
                     Text(backupNote, style = MaterialTheme.typography.labelMedium, color = WaColors.PrimaryLight)
@@ -662,7 +625,7 @@ fun ToolsScreen(
 
         // 6. Active Reminders (!remind <10s|5m|1h> <task>)
         item(key = "tools_reminders") {
-            ToolsCard(title = "Scheduled reminders (!remind)", icon = Icons.Rounded.AutoAwesome) {
+            WaSectionCard(title = "Scheduled reminders (!remind)", icon = Icons.Rounded.AutoAwesome) {
                 if (reminders.isEmpty()) {
                     Text(
                         text = "Send '!remind 10m Check build' in any chat to schedule an alert.",
@@ -696,65 +659,6 @@ fun ToolsScreen(
             }
         }
     }
-}
-
-@Composable
-private fun ToolsCard(
-    title: String,
-    icon: androidx.compose.ui.graphics.vector.ImageVector,
-    content: @Composable androidx.compose.foundation.layout.ColumnScope.() -> Unit,
-) {
-    Card(
-        colors = CardDefaults.cardColors(containerColor = WaColors.CardBackground),
-        border = BorderStroke(WaShapes.BorderWidth, WaColors.CardBorder),
-        shape = RoundedCornerShape(WaShapes.CardRadius),
-    ) {
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(16.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp),
-        ) {
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
-                Icon(icon, contentDescription = null, tint = WaColors.Primary, modifier = Modifier.size(18.dp))
-                Text(title, style = MaterialTheme.typography.titleMedium, color = WaColors.TextPrimary)
-            }
-            HorizontalDivider(color = WaColors.Divider)
-            content()
-        }
-    }
-}
-
-@Composable
-private fun ToolSwitchRow(
-    title: String,
-    subtitle: String,
-    checked: Boolean,
-    onCheckedChange: (Boolean) -> Unit,
-) {
-    Row(
-        modifier = Modifier.fillMaxWidth(),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.SpaceBetween,
-    ) {
-        Column(modifier = Modifier.weight(1f).padding(end = 12.dp)) {
-            Text(title, style = MaterialTheme.typography.bodyLarge, color = WaColors.TextPrimary)
-            Text(subtitle, style = MaterialTheme.typography.bodyMedium, color = WaColors.TextSecondary)
-        }
-        Switch(
-            checked = checked,
-            onCheckedChange = onCheckedChange,
-            colors = SwitchDefaults.colors(
-                checkedThumbColor = WaColors.ButtonText,
-                checkedTrackColor = WaColors.Primary,
-                uncheckedThumbColor = WaColors.TextSecondary,
-                uncheckedTrackColor = WaColors.SurfaceElevated,
-                uncheckedBorderColor = WaColors.Border,
-            ),
-        )
     }
 }
 
@@ -774,16 +678,6 @@ private fun ToolsTextField(
         label = { Text(label, color = WaColors.TextSecondary) },
         placeholder = { Text(placeholder, color = WaColors.TextMuted) },
         shape = RoundedCornerShape(WaShapes.InputRadius),
-        colors = toolsInputColors(),
+        colors = waTextFieldColors(),
     )
 }
-
-@Composable
-private fun toolsInputColors() = OutlinedTextFieldDefaults.colors(
-    focusedContainerColor = WaColors.InputBackground,
-    unfocusedContainerColor = WaColors.InputBackground,
-    focusedBorderColor = WaColors.Primary,
-    unfocusedBorderColor = WaColors.InputBorder,
-    focusedTextColor = WaColors.TextPrimary,
-    unfocusedTextColor = WaColors.TextPrimary,
-)

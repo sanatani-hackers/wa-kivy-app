@@ -59,7 +59,12 @@ import kotlinx.coroutines.launch
 import kt.sanatani.wapower.core.WhatsAppCheckResult
 import kt.sanatani.wapower.db.ContactEntity
 import kt.sanatani.wapower.ui.components.WaAvatar
+import kt.sanatani.wapower.ui.components.WaPrimaryButton
+import kt.sanatani.wapower.ui.components.WaSecondaryButton
+import kt.sanatani.wapower.ui.components.WaTabHeader
+import kt.sanatani.wapower.ui.components.waTextFieldColors
 import kt.sanatani.wapower.ui.theme.WaColors
+import kt.sanatani.wapower.ui.theme.WaDimens
 import kt.sanatani.wapower.ui.theme.WaShapes
 
 private enum class ContactFilter(val label: String) {
@@ -108,58 +113,26 @@ fun ContactsScreen(
             .fillMaxSize()
             .background(WaColors.Background),
     ) {
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 16.dp, vertical = 14.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.SpaceBetween,
+        WaTabHeader(
+            title = "Contacts",
+            subtitle = "${contacts.size} synced",
         ) {
-            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                Text(
-                    text = "Contacts",
-                    style = MaterialTheme.typography.headlineMedium,
-                    color = WaColors.TextPrimary,
-                )
-                Text(
-                    text = "${contacts.size} synced",
-                    style = MaterialTheme.typography.labelMedium,
-                    color = WaColors.TextSecondary,
-                )
-            }
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                OutlinedButton(
-                    onClick = { showChecker = !showChecker },
-                    modifier = Modifier.height(36.dp),
-                    border = BorderStroke(WaShapes.BorderWidth, WaColors.CardBorder),
-                    shape = RoundedCornerShape(WaShapes.InputRadius),
-                ) {
-                    Icon(
-                        Icons.Rounded.PersonSearch,
-                        contentDescription = null,
-                        tint = WaColors.Primary,
-                        modifier = Modifier.size(16.dp),
-                    )
-                    Spacer(Modifier.width(6.dp))
-                    Text("Lookup", color = WaColors.TextPrimary)
-                }
-                OutlinedButton(
-                    onClick = onResync,
-                    modifier = Modifier.height(36.dp),
-                    border = BorderStroke(WaShapes.BorderWidth, WaColors.CardBorder),
-                    shape = RoundedCornerShape(WaShapes.InputRadius),
-                ) {
-                    Icon(
-                        Icons.Rounded.Sync,
-                        contentDescription = null,
-                        tint = WaColors.TextSecondary,
-                        modifier = Modifier.size(16.dp),
-                    )
-                    Spacer(Modifier.width(6.dp))
-                    Text("Resync", color = WaColors.TextPrimary)
-                }
-            }
+            WaSecondaryButton(
+                text = "Lookup",
+                onClick = { showChecker = !showChecker },
+                icon = Icons.Rounded.PersonSearch,
+                compact = true,
+            )
+            WaSecondaryButton(
+                text = "Resync",
+                onClick = onResync,
+                icon = Icons.Rounded.Sync,
+                iconTint = WaColors.TextSecondary,
+                compact = true,
+            )
         }
+
+        Spacer(Modifier.height(10.dp))
 
         if (showChecker) {
             Card(
@@ -194,16 +167,11 @@ fun ContactsScreen(
                             placeholder = { Text("919876543210", color = WaColors.TextMuted) },
                             keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Phone),
                             shape = RoundedCornerShape(WaShapes.InputRadius),
-                            colors = OutlinedTextFieldDefaults.colors(
-                                focusedContainerColor = WaColors.InputBackground,
-                                unfocusedContainerColor = WaColors.InputBackground,
-                                focusedBorderColor = WaColors.Primary,
-                                unfocusedBorderColor = WaColors.InputBorder,
-                                focusedTextColor = WaColors.TextPrimary,
-                                unfocusedTextColor = WaColors.TextPrimary,
-                            ),
+                            colors = waTextFieldColors(),
                         )
-                        Button(
+                        WaPrimaryButton(
+                            text = "Check",
+                            loading = checking,
                             onClick = {
                                 scope.launch {
                                     checking = true
@@ -211,24 +179,7 @@ fun ContactsScreen(
                                     checking = false
                                 }
                             },
-                            enabled = !checking,
-                            modifier = Modifier.height(48.dp),
-                            colors = ButtonDefaults.buttonColors(
-                                containerColor = WaColors.ButtonBackground,
-                                contentColor = WaColors.ButtonText,
-                            ),
-                            shape = RoundedCornerShape(WaShapes.ButtonRadius),
-                        ) {
-                            if (checking) {
-                                CircularProgressIndicator(
-                                    modifier = Modifier.size(16.dp),
-                                    strokeWidth = 2.dp,
-                                    color = WaColors.ButtonText,
-                                )
-                            } else {
-                                Text("Check", fontWeight = FontWeight.Medium)
-                            }
-                        }
+                        )
                     }
 
                     checkResult?.let { res ->

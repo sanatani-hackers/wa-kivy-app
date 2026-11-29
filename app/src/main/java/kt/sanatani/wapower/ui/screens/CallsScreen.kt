@@ -38,11 +38,6 @@ import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.SkipNext
 import androidx.compose.material.icons.rounded.Stop
 import androidx.compose.material.icons.rounded.Videocam
-import androidx.compose.material3.Button
-import androidx.compose.material3.ButtonDefaults
-import androidx.compose.material3.Card
-import androidx.compose.material3.CardDefaults
-import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.HorizontalDivider
@@ -51,9 +46,6 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.OutlinedTextFieldDefaults
-import androidx.compose.material3.Switch
-import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -65,7 +57,6 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
@@ -75,8 +66,15 @@ import kt.sanatani.wapower.calls.BufferProfile
 import kt.sanatani.wapower.calls.CallDeckState
 import kt.sanatani.wapower.calls.VideoQuality
 import kt.sanatani.wapower.db.CallLogEntity
+import kt.sanatani.wapower.ui.components.WaPrimaryButton
+import kt.sanatani.wapower.ui.components.WaSecondaryButton
+import kt.sanatani.wapower.ui.components.WaSectionCard
+import kt.sanatani.wapower.ui.components.WaSwitchRow
+import kt.sanatani.wapower.ui.components.WaTabHeader
 import kt.sanatani.wapower.ui.components.formatShortTime
+import kt.sanatani.wapower.ui.components.waTextFieldColors
 import kt.sanatani.wapower.ui.theme.WaColors
+import kt.sanatani.wapower.ui.theme.WaDimens
 import kt.sanatani.wapower.ui.theme.WaShapes
 
 @Composable
@@ -125,87 +123,65 @@ fun CallsScreen(
         }
     }
 
-    LazyColumn(
+    Column(
         modifier = Modifier
             .fillMaxSize()
             .background(WaColors.Background),
-        contentPadding = PaddingValues(16.dp),
-        verticalArrangement = Arrangement.spacedBy(16.dp),
     ) {
-        item(key = "header") {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween,
-            ) {
-                Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                    Text(
-                        text = "Calls & Stream",
-                        style = MaterialTheme.typography.headlineMedium,
-                        color = WaColors.TextPrimary,
-                    )
-                    Text(
-                        text = if (deck.activeCalls.isNotEmpty()) {
-                            "${deck.activeCalls.size} active call"
-                        } else {
-                            "VoIP & YouTube live deck"
-                        },
-                        style = MaterialTheme.typography.labelMedium,
-                        color = WaColors.TextSecondary,
-                    )
-                }
+        WaTabHeader(
+            title = "Calls & Stream",
+            subtitle = if (deck.activeCalls.isNotEmpty()) {
+                "${deck.activeCalls.size} active call"
+            } else {
+                "VoIP & YouTube live deck"
+            },
+            trailing = {
                 Box(
                     modifier = Modifier
                         .size(8.dp)
                         .clip(CircleShape)
                         .background(if (deck.activeCalls.isNotEmpty()) WaColors.Primary else WaColors.TextMuted),
                 )
-            }
-        }
+            },
+        )
 
-        if (deck.statusNote.isNotBlank()) {
-            item(key = "status_note") {
-                Text(
-                    text = deck.statusNote,
-                    style = MaterialTheme.typography.labelMedium,
-                    color = WaColors.PrimaryLight,
+        LazyColumn(
+            modifier = Modifier.fillMaxSize(),
+            contentPadding = PaddingValues(horizontal = WaDimens.ScreenHorizontal, vertical = 12.dp),
+            verticalArrangement = Arrangement.spacedBy(WaDimens.SectionGap),
+        ) {
+            if (deck.statusNote.isNotBlank()) {
+                item(key = "status_note") {
+                    Text(
+                        text = deck.statusNote,
+                        style = MaterialTheme.typography.labelMedium,
+                        color = WaColors.PrimaryLight,
+                    )
+                }
+            }
+
+            // Active Calls Deck
+            items(deck.activeCalls, key = { "active_${it.callId}" }) { call ->
+                ActiveCallCard(
+                    call = call,
+                    onAnswer = { onAnswerCall(call.callId) },
+                    onAnswerWithMusic = { onAnswerWithMusic(call.callId) },
+                    onDecline = { onDeclineCall(call.callId) },
+                    onHangup = { onHangupCall(call.callId) },
+                    onPause = { onPauseAudio(call.callId) },
+                    onResume = { onResumeAudio(call.callId) },
+                    onStop = { onStopMedia(call.callId) },
+                    onSkip = { onSkipNext(call.callId) },
+                    onToggleRecAudio = { onToggleRecordAudio(call.callId) },
+                    onToggleRecVideo = { onToggleRecordVideo(call.callId) },
+                    onReact = { emoji -> onSendCallReaction(call.callId, emoji) },
+                    onToggleVideo = { onToggleVideoInCall(call.callId) },
                 )
             }
-        }
 
-        // Active Calls Deck
-        items(deck.activeCalls, key = { "active_${it.callId}" }) { call ->
-            ActiveCallCard(
-                call = call,
-                onAnswer = { onAnswerCall(call.callId) },
-                onAnswerWithMusic = { onAnswerWithMusic(call.callId) },
-                onDecline = { onDeclineCall(call.callId) },
-                onHangup = { onHangupCall(call.callId) },
-                onPause = { onPauseAudio(call.callId) },
-                onResume = { onResumeAudio(call.callId) },
-                onStop = { onStopMedia(call.callId) },
-                onSkip = { onSkipNext(call.callId) },
-                onToggleRecAudio = { onToggleRecordAudio(call.callId) },
-                onToggleRecVideo = { onToggleRecordVideo(call.callId) },
-                onReact = { emoji -> onSendCallReaction(call.callId, emoji) },
-                onToggleVideo = { onToggleVideoInCall(call.callId) },
-            )
-        }
-
-        // Dialer Card
-        item(key = "dialer") {
-            Card(
-                colors = CardDefaults.cardColors(containerColor = WaColors.CardBackground),
-                border = BorderStroke(WaShapes.BorderWidth, WaColors.CardBorder),
-                shape = RoundedCornerShape(WaShapes.CardRadius),
-            ) {
-                Column(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(16.dp),
-                    verticalArrangement = Arrangement.spacedBy(12.dp),
-                ) {
-                    Text("Place call", style = MaterialTheme.typography.titleMedium, color = WaColors.TextPrimary)
+            // Dialer Card
+            item(key = "dialer") {
+                WaSectionCard(title = "Place call", icon = Icons.Rounded.Call) {
                     OutlinedTextField(
                         value = dialTarget,
                         onValueChange = { dialTarget = it },
@@ -214,93 +190,49 @@ fun CallsScreen(
                         placeholder = { Text("919876543210 or JID", color = WaColors.TextMuted) },
                         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Text),
                         shape = RoundedCornerShape(WaShapes.InputRadius),
-                        colors = OutlinedTextFieldDefaults.colors(
-                            focusedContainerColor = WaColors.InputBackground,
-                            unfocusedContainerColor = WaColors.InputBackground,
-                            focusedBorderColor = WaColors.Primary,
-                            unfocusedBorderColor = WaColors.InputBorder,
-                            focusedTextColor = WaColors.TextPrimary,
-                            unfocusedTextColor = WaColors.TextPrimary,
-                        ),
+                        colors = waTextFieldColors(),
                     )
                     Row(
                         modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        horizontalArrangement = Arrangement.spacedBy(WaDimens.RowGap),
                     ) {
-                        Button(
+                        WaPrimaryButton(
+                            text = "Voice",
+                            icon = Icons.Rounded.Call,
                             onClick = { onPlaceCall(dialTarget, false) },
-                            modifier = Modifier.weight(1f).height(44.dp),
-                            colors = ButtonDefaults.buttonColors(
-                                containerColor = WaColors.ButtonBackground,
-                                contentColor = WaColors.ButtonText,
-                            ),
-                            shape = RoundedCornerShape(WaShapes.ButtonRadius),
-                        ) {
-                            Icon(Icons.Rounded.Call, contentDescription = null, modifier = Modifier.size(18.dp))
-                            Spacer(Modifier.width(6.dp))
-                            Text("Voice", fontWeight = FontWeight.Medium)
-                        }
-                        OutlinedButton(
+                            modifier = Modifier.weight(1f),
+                        )
+                        WaSecondaryButton(
+                            text = "Video",
+                            icon = Icons.Rounded.Videocam,
                             onClick = { onPlaceCall(dialTarget, true) },
-                            modifier = Modifier.weight(1f).height(44.dp),
-                            border = BorderStroke(WaShapes.BorderWidth, WaColors.CardBorder),
-                            shape = RoundedCornerShape(WaShapes.ButtonRadius),
-                        ) {
-                            Icon(Icons.Rounded.Videocam, contentDescription = null, tint = WaColors.Primary, modifier = Modifier.size(18.dp))
-                            Spacer(Modifier.width(6.dp))
-                            Text("Video", color = WaColors.TextPrimary, fontWeight = FontWeight.Medium)
-                        }
+                            modifier = Modifier.weight(1f),
+                        )
                     }
                 }
             }
-        }
 
-        // YouTube Live Video / Voice Streamer Deck
-        item(key = "yt_deck") {
-            Card(
-                colors = CardDefaults.cardColors(containerColor = WaColors.CardBackground),
-                border = BorderStroke(WaShapes.BorderWidth, WaColors.CardBorder),
-                shape = RoundedCornerShape(WaShapes.CardRadius),
-            ) {
-                Column(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(16.dp),
-                    verticalArrangement = Arrangement.spacedBy(12.dp),
-                ) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                    ) {
-                        Text(
-                            text = "YouTube live stream",
-                            style = MaterialTheme.typography.titleMedium,
-                            color = WaColors.TextPrimary,
+            // YouTube Live Video / Voice Streamer Deck
+            item(key = "yt_deck") {
+                WaSectionCard(title = "YouTube live stream", icon = Icons.Rounded.MusicNote) {
+                    if (selectedCall != null) {
+                        WaSecondaryButton(
+                            text = "Pick local audio or video",
+                            icon = Icons.Rounded.AudioFile,
+                            compact = true,
+                            modifier = Modifier.fillMaxWidth(),
+                            onClick = {
+                                runCatching { localTrackPicker.launch(arrayOf("audio/*", "video/*")) }
+                                    .onFailure {
+                                        runCatching { localTrackPicker.launch(arrayOf("*/*")) }
+                                    }
+                            },
                         )
-                        if (selectedCall != null) {
-                            OutlinedButton(
-                                onClick = {
-                                    runCatching { localTrackPicker.launch(arrayOf("audio/*", "video/*")) }
-                                        .onFailure {
-                                            runCatching { localTrackPicker.launch(arrayOf("*/*")) }
-                                        }
-                                },
-                                modifier = Modifier.height(34.dp),
-                                contentPadding = PaddingValues(horizontal = 10.dp),
-                                border = BorderStroke(1.dp, WaColors.CardBorder),
-                                shape = RoundedCornerShape(WaShapes.InputRadius),
-                            ) {
-                                Icon(Icons.Rounded.AudioFile, contentDescription = null, tint = WaColors.Primary, modifier = Modifier.size(15.dp))
-                                Spacer(Modifier.width(4.dp))
-                                Text("Local file", color = WaColors.TextPrimary)
-                            }
-                        }
                     }
 
                     Row(
                         modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        horizontalArrangement = Arrangement.spacedBy(WaDimens.CompactGap),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
                         OutlinedTextField(
@@ -312,68 +244,50 @@ fun CallsScreen(
                             keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
                             keyboardActions = KeyboardActions(onSearch = { onSearchYouTube(ytInput) }),
                             shape = RoundedCornerShape(WaShapes.InputRadius),
-                            colors = OutlinedTextFieldDefaults.colors(
-                                focusedContainerColor = WaColors.InputBackground,
-                                unfocusedContainerColor = WaColors.InputBackground,
-                                focusedBorderColor = WaColors.Primary,
-                                unfocusedBorderColor = WaColors.InputBorder,
-                                focusedTextColor = WaColors.TextPrimary,
-                                unfocusedTextColor = WaColors.TextPrimary,
-                            ),
+                            colors = waTextFieldColors(),
                         )
-                        IconButton(
-                            onClick = { onSearchYouTube(ytInput) },
+                        WaSecondaryButton(
+                            text = "Find",
+                            icon = Icons.Rounded.Search,
+                            compact = true,
+                            loading = deck.searching,
                             enabled = !deck.searching,
-                        ) {
-                            if (deck.searching) {
-                                CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp, color = WaColors.Primary)
-                            } else {
-                                Icon(Icons.Rounded.Search, contentDescription = "Search", tint = WaColors.Primary)
-                            }
-                        }
+                            onClick = { onSearchYouTube(ytInput) },
+                        )
                     }
 
                     Row(
                         modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        horizontalArrangement = Arrangement.spacedBy(WaDimens.RowGap),
                     ) {
-                        Button(
+                        WaPrimaryButton(
+                            text = "Stream audio",
+                            icon = Icons.Rounded.MusicNote,
+                            compact = true,
+                            enabled = selectedCall != null && ytInput.isNotBlank() && !deck.streamingBusy,
+                            modifier = Modifier.weight(1f),
                             onClick = {
-                                val cid = selectedCall?.callId ?: return@Button
+                                val cid = selectedCall?.callId ?: return@WaPrimaryButton
                                 onStreamYtAudio(cid, ytInput)
                             },
+                        )
+                        WaSecondaryButton(
+                            text = "Stream video",
+                            icon = Icons.Rounded.Videocam,
+                            compact = true,
                             enabled = selectedCall != null && ytInput.isNotBlank() && !deck.streamingBusy,
-                            modifier = Modifier.weight(1f).height(40.dp),
-                            colors = ButtonDefaults.buttonColors(
-                                containerColor = WaColors.ButtonBackground,
-                                contentColor = WaColors.ButtonText,
-                            ),
-                            shape = RoundedCornerShape(WaShapes.ButtonRadius),
-                        ) {
-                            Icon(Icons.Rounded.MusicNote, contentDescription = null, modifier = Modifier.size(16.dp))
-                            Spacer(Modifier.width(6.dp))
-                            Text("Stream audio")
-                        }
-                        OutlinedButton(
+                            modifier = Modifier.weight(1f),
                             onClick = {
-                                val cid = selectedCall?.callId ?: return@OutlinedButton
+                                val cid = selectedCall?.callId ?: return@WaSecondaryButton
                                 onStreamYtVideo(cid, ytInput)
                             },
-                            enabled = selectedCall != null && ytInput.isNotBlank() && !deck.streamingBusy,
-                            modifier = Modifier.weight(1f).height(40.dp),
-                            border = BorderStroke(WaShapes.BorderWidth, WaColors.CardBorder),
-                            shape = RoundedCornerShape(WaShapes.ButtonRadius),
-                        ) {
-                            Icon(Icons.Rounded.Videocam, contentDescription = null, tint = WaColors.Primary, modifier = Modifier.size(16.dp))
-                            Spacer(Modifier.width(6.dp))
-                            Text("Stream video", color = WaColors.TextPrimary)
-                        }
+                        )
                     }
 
                     HorizontalDivider(color = WaColors.Divider)
 
                     Text("Stream settings", style = MaterialTheme.typography.bodyMedium, color = WaColors.TextSecondary)
-                    LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    LazyRow(horizontalArrangement = Arrangement.spacedBy(WaDimens.CompactGap)) {
                         items(VideoQuality.entries, key = { it.name }) { q ->
                             val selected = deck.videoQuality == q
                             FilterChip(
@@ -406,26 +320,14 @@ fun CallsScreen(
                         }
                     }
 
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                    ) {
-                        Text("Loop local track", style = MaterialTheme.typography.bodyMedium, color = WaColors.TextSecondary)
-                        Switch(
-                            checked = deck.loopTrack,
-                            onCheckedChange = onSetLoopTrack,
-                            colors = SwitchDefaults.colors(
-                                checkedThumbColor = WaColors.ButtonText,
-                                checkedTrackColor = WaColors.Primary,
-                                uncheckedThumbColor = WaColors.TextSecondary,
-                                uncheckedTrackColor = WaColors.SurfaceElevated,
-                            ),
-                        )
-                    }
+                    WaSwitchRow(
+                        title = "Loop local track",
+                        subtitle = "Repeat local audio or video continuously",
+                        checked = deck.loopTrack,
+                        onCheckedChange = onSetLoopTrack,
+                    )
                 }
             }
-        }
 
         // YouTube Search Hits
         if (deck.searchResults.isNotEmpty()) {
@@ -433,43 +335,40 @@ fun CallsScreen(
                 Text("Search results", style = MaterialTheme.typography.titleMedium, color = WaColors.TextPrimary)
             }
             items(deck.searchResults, key = { "yt_${it.id}" }) { hit ->
-                Card(
-                    colors = CardDefaults.cardColors(containerColor = WaColors.CardBackground),
-                    border = BorderStroke(WaShapes.BorderWidth, WaColors.CardBorder),
-                    shape = RoundedCornerShape(WaShapes.CardRadius),
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .background(WaColors.CardBackground, RoundedCornerShape(WaShapes.CardRadius))
+                        .padding(horizontal = 12.dp, vertical = 10.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = 12.dp, vertical = 10.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    ) {
-                        Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                            Text(
-                                text = hit.title,
-                                style = MaterialTheme.typography.bodyLarge,
-                                color = WaColors.TextPrimary,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                            )
-                            Text(
-                                text = "${hit.author.ifBlank { "YouTube" }}  •  ${hit.durationText}",
-                                style = MaterialTheme.typography.labelMedium,
-                                color = WaColors.TextSecondary,
-                            )
+                    Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                        Text(
+                            text = hit.title,
+                            style = MaterialTheme.typography.bodyLarge,
+                            color = WaColors.TextPrimary,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                        Text(
+                            text = "${hit.author.ifBlank { "YouTube" }}  •  ${hit.durationText}",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = WaColors.TextSecondary,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+                    if (selectedCall != null) {
+                        IconButton(onClick = { onStreamYtAudio(selectedCall.callId, hit.url) }) {
+                            Icon(Icons.Rounded.MusicNote, contentDescription = "Stream audio", tint = WaColors.Primary, modifier = Modifier.size(18.dp))
                         }
-                        if (selectedCall != null) {
-                            IconButton(onClick = { onStreamYtAudio(selectedCall.callId, hit.url) }) {
-                                Icon(Icons.Rounded.MusicNote, contentDescription = "Stream audio", tint = WaColors.Primary, modifier = Modifier.size(18.dp))
-                            }
-                            IconButton(onClick = { onStreamYtVideo(selectedCall.callId, hit.url) }) {
-                                Icon(Icons.Rounded.Videocam, contentDescription = "Stream video", tint = WaColors.TextSecondary, modifier = Modifier.size(18.dp))
-                            }
+                        IconButton(onClick = { onStreamYtVideo(selectedCall.callId, hit.url) }) {
+                            Icon(Icons.Rounded.Videocam, contentDescription = "Stream video", tint = WaColors.TextSecondary, modifier = Modifier.size(18.dp))
                         }
-                        IconButton(onClick = { onEnqueueYt(hit.url, hit.title, false) }) {
-                            Icon(Icons.Rounded.Add, contentDescription = "Queue", tint = WaColors.TextSecondary, modifier = Modifier.size(18.dp))
-                        }
+                    }
+                    IconButton(onClick = { onEnqueueYt(hit.url, hit.title, false) }) {
+                        Icon(Icons.Rounded.Add, contentDescription = "Queue", tint = WaColors.TextSecondary, modifier = Modifier.size(18.dp))
                     }
                 }
             }
@@ -543,6 +442,7 @@ fun CallsScreen(
             }
         }
     }
+    }
 }
 
 @Composable
@@ -561,169 +461,171 @@ private fun ActiveCallCard(
     onReact: (String) -> Unit,
     onToggleVideo: () -> Unit,
 ) {
-    Card(
-        colors = CardDefaults.cardColors(containerColor = WaColors.SurfaceElevated),
-        border = BorderStroke(WaShapes.BorderWidth, WaColors.Primary.copy(alpha = 0.5f)),
-        shape = RoundedCornerShape(WaShapes.CardRadius),
+    WaSectionCard(
+        title = call.peerDisplay.ifBlank { call.peer },
+        elevated = true,
+        accentBorder = true,
     ) {
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(16.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp),
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween,
         ) {
+            Text(
+                text = "${call.direction} ${if (call.isVideo) "video" else "voice"} • ${call.phase}",
+                style = MaterialTheme.typography.labelMedium,
+                color = WaColors.Primary,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f),
+            )
+            Box(
+                modifier = Modifier
+                    .size(8.dp)
+                    .clip(CircleShape)
+                    .background(WaColors.Primary),
+            )
+        }
+
+        if (call.nowPlaying.isNotBlank()) {
+            Text(
+                text = "Streaming: ${call.nowPlaying} (${call.audioState})",
+                style = MaterialTheme.typography.bodyMedium,
+                color = WaColors.TextSecondary,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
+
+        if (call.direction == "in" && call.phase !in setOf("active", "ended")) {
+            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(WaDimens.CompactGap)) {
+                WaPrimaryButton(
+                    text = "Answer",
+                    compact = true,
+                    onClick = onAnswer,
+                    modifier = Modifier.weight(1f),
+                )
+                WaSecondaryButton(
+                    text = "+Music",
+                    compact = true,
+                    textColor = WaColors.Primary,
+                    borderColor = WaColors.Primary.copy(alpha = 0.6f),
+                    onClick = onAnswerWithMusic,
+                    modifier = Modifier.weight(1f),
+                )
+                WaSecondaryButton(
+                    text = "Decline",
+                    compact = true,
+                    textColor = WaColors.Danger,
+                    borderColor = WaColors.Danger.copy(alpha = 0.5f),
+                    onClick = onDecline,
+                    modifier = Modifier.weight(1f),
+                )
+            }
+        } else {
             Row(
                 modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(WaDimens.CompactGap),
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween,
             ) {
-                Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                    Text(
-                        text = call.peerDisplay.ifBlank { call.peer },
-                        style = MaterialTheme.typography.titleMedium,
-                        color = WaColors.TextPrimary,
-                    )
-                    Text(
-                        text = "${call.direction} ${if (call.isVideo) "video" else "voice"} • ${call.phase}",
-                        style = MaterialTheme.typography.labelMedium,
-                        color = WaColors.Primary,
-                    )
-                }
-                Box(
-                    modifier = Modifier
-                        .size(8.dp)
-                        .clip(CircleShape)
-                        .background(WaColors.Primary),
-                )
-            }
-
-            if (call.nowPlaying.isNotBlank()) {
-                Text(
-                    text = "Streaming: ${call.nowPlaying} (${call.audioState})",
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = WaColors.TextSecondary,
-                )
-            }
-
-            if (call.direction == "in" && call.phase !in setOf("active", "ended")) {
-                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Button(
-                        onClick = onAnswer,
-                        modifier = Modifier.weight(1f),
-                        colors = ButtonDefaults.buttonColors(
-                            containerColor = WaColors.ButtonBackground,
-                            contentColor = WaColors.ButtonText,
-                        ),
-                        shape = RoundedCornerShape(WaShapes.ButtonRadius),
-                    ) {
-                        Text("Answer")
-                    }
+                if (call.audioState == "playing") {
                     OutlinedButton(
-                        onClick = onAnswerWithMusic,
-                        modifier = Modifier.weight(1f),
-                        border = BorderStroke(1.dp, WaColors.Primary.copy(alpha = 0.6f)),
-                        shape = RoundedCornerShape(WaShapes.ButtonRadius),
-                    ) {
-                        Text("+Music", color = WaColors.Primary)
-                    }
-                    OutlinedButton(
-                        onClick = onDecline,
-                        modifier = Modifier.weight(1f),
-                        border = BorderStroke(1.dp, WaColors.Danger.copy(alpha = 0.5f)),
-                        shape = RoundedCornerShape(WaShapes.ButtonRadius),
-                    ) {
-                        Text("Decline", color = WaColors.Danger)
-                    }
-                }
-            } else {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
-                    if (call.audioState == "playing") {
-                        OutlinedButton(onClick = onPause, shape = RoundedCornerShape(WaShapes.InputRadius)) {
-                            Icon(Icons.Rounded.Pause, contentDescription = "Pause", tint = WaColors.TextPrimary, modifier = Modifier.size(16.dp))
-                        }
-                    } else if (call.audioState == "paused") {
-                        OutlinedButton(onClick = onResume, shape = RoundedCornerShape(WaShapes.InputRadius)) {
-                            Icon(Icons.Rounded.PlayArrow, contentDescription = "Resume", tint = WaColors.Primary, modifier = Modifier.size(16.dp))
-                        }
-                    }
-                    if (call.audioState != "idle") {
-                        OutlinedButton(onClick = onStop, shape = RoundedCornerShape(WaShapes.InputRadius)) {
-                            Icon(Icons.Rounded.Stop, contentDescription = "Stop media", tint = WaColors.TextSecondary, modifier = Modifier.size(16.dp))
-                        }
-                        OutlinedButton(onClick = onSkip, shape = RoundedCornerShape(WaShapes.InputRadius)) {
-                            Icon(Icons.Rounded.SkipNext, contentDescription = "Skip", tint = WaColors.TextSecondary, modifier = Modifier.size(16.dp))
-                        }
-                    }
-                    Spacer(Modifier.weight(1f))
-                    Button(
-                        onClick = onHangup,
-                        colors = ButtonDefaults.buttonColors(containerColor = WaColors.Danger, contentColor = WaColors.TextPrimary),
-                        shape = RoundedCornerShape(WaShapes.ButtonRadius),
-                    ) {
-                        Icon(Icons.Rounded.CallEnd, contentDescription = null, modifier = Modifier.size(16.dp))
-                        Spacer(Modifier.width(6.dp))
-                        Text("Hang up")
-                    }
-                }
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    OutlinedButton(
-                        onClick = onToggleRecAudio,
-                        modifier = Modifier.height(40.dp),
-                        border = BorderStroke(1.dp, if (call.recordingAudio) WaColors.Danger else WaColors.CardBorder),
+                        onClick = onPause,
+                        modifier = Modifier.height(WaDimens.CompactButtonHeight),
+                        contentPadding = PaddingValues(horizontal = 12.dp),
+                        border = BorderStroke(WaShapes.BorderWidth, WaColors.CardBorder),
                         shape = RoundedCornerShape(WaShapes.InputRadius),
                     ) {
-                        Text(
-                            text = if (call.recordingAudio) "Stop Rec" else "Rec Audio",
-                            color = if (call.recordingAudio) WaColors.Danger else WaColors.TextSecondary,
-                        )
+                        Icon(Icons.Rounded.Pause, contentDescription = "Pause", tint = WaColors.TextPrimary, modifier = Modifier.size(16.dp))
                     }
-                    if (call.isVideo) {
-                        OutlinedButton(
-                            onClick = onToggleRecVideo,
-                            modifier = Modifier.height(40.dp),
-                            border = BorderStroke(1.dp, if (call.recordingVideo) WaColors.Danger else WaColors.CardBorder),
-                            shape = RoundedCornerShape(WaShapes.InputRadius),
-                        ) {
-                            Text(
-                                text = if (call.recordingVideo) "Stop VRec" else "Rec Video",
-                                color = if (call.recordingVideo) WaColors.Danger else WaColors.TextSecondary,
-                            )
-                        }
-                    }
+                } else if (call.audioState == "paused") {
                     OutlinedButton(
-                        onClick = onToggleVideo,
-                        modifier = Modifier.height(40.dp),
-                        border = BorderStroke(1.dp, if (call.videoActive) WaColors.Primary else WaColors.CardBorder),
+                        onClick = onResume,
+                        modifier = Modifier.height(WaDimens.CompactButtonHeight),
+                        contentPadding = PaddingValues(horizontal = 12.dp),
+                        border = BorderStroke(WaShapes.BorderWidth, WaColors.CardBorder),
                         shape = RoundedCornerShape(WaShapes.InputRadius),
                     ) {
-                        Text(
-                            text = if (call.videoActive) "Cam Off" else "Cam On",
-                            color = if (call.videoActive) WaColors.Primary else WaColors.TextSecondary,
-                        )
+                        Icon(Icons.Rounded.PlayArrow, contentDescription = "Resume", tint = WaColors.Primary, modifier = Modifier.size(16.dp))
                     }
                 }
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    listOf("👍", "❤️", "😂", "🔥").forEach { emoji ->
-                        OutlinedButton(
-                            onClick = { onReact(emoji) },
-                            modifier = Modifier.weight(1f).height(40.dp),
-                            contentPadding = PaddingValues(0.dp),
-                            border = BorderStroke(1.dp, WaColors.CardBorder),
-                            shape = RoundedCornerShape(WaShapes.InputRadius),
-                        ) {
-                            Text(emoji)
-                        }
+                if (call.audioState != "idle") {
+                    OutlinedButton(
+                        onClick = onStop,
+                        modifier = Modifier.height(WaDimens.CompactButtonHeight),
+                        contentPadding = PaddingValues(horizontal = 12.dp),
+                        border = BorderStroke(WaShapes.BorderWidth, WaColors.CardBorder),
+                        shape = RoundedCornerShape(WaShapes.InputRadius),
+                    ) {
+                        Icon(Icons.Rounded.Stop, contentDescription = "Stop media", tint = WaColors.TextSecondary, modifier = Modifier.size(16.dp))
+                    }
+                    OutlinedButton(
+                        onClick = onSkip,
+                        modifier = Modifier.height(WaDimens.CompactButtonHeight),
+                        contentPadding = PaddingValues(horizontal = 12.dp),
+                        border = BorderStroke(WaShapes.BorderWidth, WaColors.CardBorder),
+                        shape = RoundedCornerShape(WaShapes.InputRadius),
+                    ) {
+                        Icon(Icons.Rounded.SkipNext, contentDescription = "Skip", tint = WaColors.TextSecondary, modifier = Modifier.size(16.dp))
+                    }
+                }
+                Spacer(Modifier.weight(1f))
+                WaPrimaryButton(
+                    text = "Hang up",
+                    icon = Icons.Rounded.CallEnd,
+                    compact = true,
+                    danger = true,
+                    onClick = onHangup,
+                )
+            }
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(WaDimens.CompactGap),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                WaSecondaryButton(
+                    text = if (call.recordingAudio) "Stop Rec" else "Rec Audio",
+                    compact = true,
+                    textColor = if (call.recordingAudio) WaColors.Danger else WaColors.TextSecondary,
+                    borderColor = if (call.recordingAudio) WaColors.Danger else WaColors.CardBorder,
+                    onClick = onToggleRecAudio,
+                    modifier = Modifier.weight(1f),
+                )
+                if (call.isVideo) {
+                    WaSecondaryButton(
+                        text = if (call.recordingVideo) "Stop VRec" else "Rec Video",
+                        compact = true,
+                        textColor = if (call.recordingVideo) WaColors.Danger else WaColors.TextSecondary,
+                        borderColor = if (call.recordingVideo) WaColors.Danger else WaColors.CardBorder,
+                        onClick = onToggleRecVideo,
+                        modifier = Modifier.weight(1f),
+                    )
+                }
+                WaSecondaryButton(
+                    text = if (call.videoActive) "Cam Off" else "Cam On",
+                    compact = true,
+                    textColor = if (call.videoActive) WaColors.Primary else WaColors.TextSecondary,
+                    borderColor = if (call.videoActive) WaColors.Primary else WaColors.CardBorder,
+                    onClick = onToggleVideo,
+                    modifier = Modifier.weight(1f),
+                )
+            }
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(WaDimens.CompactGap),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                listOf("👍", "❤️", "😂", "🔥").forEach { emoji ->
+                    OutlinedButton(
+                        onClick = { onReact(emoji) },
+                        modifier = Modifier
+                            .weight(1f)
+                            .height(WaDimens.CompactButtonHeight),
+                        contentPadding = PaddingValues(0.dp),
+                        border = BorderStroke(WaShapes.BorderWidth, WaColors.CardBorder),
+                        shape = RoundedCornerShape(WaShapes.InputRadius),
+                    ) {
+                        Text(emoji)
                     }
                 }
             }
