@@ -149,6 +149,9 @@ class MainActivity : ComponentActivity() {
                             onResyncContacts = {
                                 WaClientManager.resyncContacts()
                             },
+                            onImportBackup = { uri ->
+                                WaClientManager.importSessionBackup(uri)
+                            },
                         )
                     }
 

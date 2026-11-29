@@ -211,6 +211,13 @@ class PowerSettingsStore(context: Context) {
         }
     }
 
+    suspend fun replaceFrom(restored: Preferences) {
+        store.edit { prefs ->
+            prefs.clear()
+            prefs += restored
+        }
+    }
+
     companion object {
         private val K_ANTI_DELETE = booleanPreferencesKey("anti_delete_enabled")
         private val K_ANTI_DELETE_NOTIFY = booleanPreferencesKey("anti_delete_notify")

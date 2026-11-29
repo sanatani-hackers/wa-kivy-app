@@ -15,6 +15,7 @@ import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 import kt.sanatani.wapower.BuildConfig
 import kt.sanatani.wapower.calls.CallController
 import kt.sanatani.wapower.features.AiAssistantFeature
@@ -29,6 +30,7 @@ import kt.sanatani.wapower.jni.NativeEvent
 import kt.sanatani.wapower.jni.NeonizeBridge
 import kt.sanatani.wapower.jni.StoredDeviceInfo
 import kt.sanatani.wapower.proto.NeonizeProtos
+import kt.sanatani.wapower.service.WaForegroundService
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import org.json.JSONObject
@@ -225,12 +227,26 @@ object WaClientManager {
     }
 
     fun stopEngine() {
-        appendLog("Stopping Neonize session...")
         scope.launch {
-            NeonizeBridge.stop(SESSION_UUID)
+            stopEngineAndWait()
+        }
+    }
+
+    suspend fun stopEngineAndWait() {
+        val jobToAwait = synchronized(engineLock) { neonizeJob }
+        appendLog("Stopping Neonize session...")
+        withContext(Dispatchers.IO) {
+            runCatching { NeonizeBridge.stop(SESSION_UUID) }
+            runCatching {
+                jobToAwait?.let { job ->
+                    withTimeoutOrNull(3000L) { job.join() }
+                }
+            }
+            synchronized(engineLock) {
+                neonizeJob?.cancel()
+                neonizeJob = null
+            }
             _repository?.onStopped()
-            neonizeJob?.cancel()
-            neonizeJob = null
             _state.update {
                 it.copy(
                     phase = ConnectionPhase.STOPPED,
@@ -369,11 +385,45 @@ object WaClientManager {
 
     suspend fun importSessionBackup(srcUri: Uri): Result<String> {
         val ctx = checkNotNull(appContext)
-        stopEngine()
-        delay(300L)
-        return SessionBackupManager.importBackup(ctx, srcUri, dbPath()).map { count ->
-            appendLog("Restored $count backup files; restart app or reconnect session")
-            "Restored $count files. Restart engine/app to load restored state."
+        val db = repository.db
+        stopEngineAndWait()
+        runCatching { WaForegroundService.stop(ctx) }
+        delay(200L)
+        return SessionBackupManager.importBackup(
+            context = ctx,
+            db = db,
+            srcUri = srcUri,
+            sessionDbPath = dbPath(),
+            onRestorePowerPrefs = { prefs -> powerStore?.replaceFrom(prefs) },
+            onRestoreGhostPrefs = { prefs -> repository.ghostPolicy.replaceFrom(prefs) },
+        ).map { summary ->
+            val devices = runCatching {
+                NeonizeBridge.ensureInitialized()
+                NeonizeBridge.getAllDevices(dbPath())
+            }.getOrDefault(emptyList())
+            val firstDev = devices.firstOrNull()
+            _state.update { cur ->
+                cur.copy(
+                    phase = ConnectionPhase.STOPPED,
+                    storedDevices = devices,
+                    selfJid = firstDev?.jid?.ifBlank { null },
+                    pushName = firstDev?.pushName?.ifBlank { null },
+                    lastError = null,
+                    pairingError = null,
+                    qrCode = null,
+                    pairingCode = null,
+                )
+            }
+            appendLog(
+                "Restored ${summary.filesRestored} backup files (${summary.dbRowsRestored} DB rows, devices=${devices.size})"
+            )
+            if (devices.isNotEmpty()) {
+                runCatching { WaForegroundService.start(ctx, forceNewDevice = false) }
+                    .onFailure { startEngine(forceNewDevice = false) }
+                "Restored ${summary.filesRestored} items (${summary.dbRowsRestored} rows) • Reconnecting..."
+            } else {
+                "Restored ${summary.filesRestored} items (${summary.dbRowsRestored} rows) • No paired device found in backup"
+            }
         }
     }
 

@@ -72,6 +72,13 @@ class GhostPolicy(context: Context) {
         }
     }
 
+    suspend fun replaceFrom(restored: Preferences) {
+        appContext.ghostDataStore.edit { prefs ->
+            prefs.clear()
+            prefs += restored
+        }
+    }
+
     companion object {
         private val KEY_GHOST_READ = booleanPreferencesKey("ghost_read")
         private val KEY_GHOST_PRESENCE = booleanPreferencesKey("ghost_presence")
