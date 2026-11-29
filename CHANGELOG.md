@@ -2,6 +2,15 @@
 
 All notable changes to **WA power** (`kt.sanatani.wapower`) are documented here following [VERSIONING.md](../VERSIONING.md).
 
+## [0.4.0] - 2026-11-29 (versionCode 4)
+### Added
+- Structured Attachment Bottom Sheet in conversations with dedicated tiles for Gallery (`PickVisualMedia`), Camera (`TakePicture` + `FileProvider`), Document, Audio, and Contact sharing.
+- Media Caption Preview dialog before sending attachments, including an **HD Quality** toggle for images (`2560px @ 92%` vs standard `1280px @ 80%`).
+- Hold-to-record Voice Notes (`VoiceNoteRecorder`) with haptic feedback, slide-left to cancel, slide-up to lock hands-free recording (Trash / Pause-Resume / live amplitude meter / Send PTT), OGG Opus encoding (`API 29+`) / AAC fallback, and 64-byte waveform upload.
+- In-bubble interactive `VoiceNoteBubblePlayer` with shared `ExoPlayer`, 28-bar clickable waveform seekbar, duration display, and `1x / 1.5x / 2x` speed switcher.
+- Contact Card (`vCard`) sending and bubble rendering (`ContactMessage`) with one-tap phone copy.
+- Fullscreen pinch-to-zoom & pan Media Viewer (`HorizontalPager`, double-tap 1x/2.5x zoom, inline `ExoPlayer` video controller, Save to Gallery via `MediaStore`, and Android Share sheet via `FileProvider`).
+
 ## [0.3.0] - 2026-11-29 (versionCode 3)
 ### Added
 - Native JNI (`wa_jni.cpp` / `NeonizeBridge.kt`) protocol hooks for message editing/revoking/pinning, disappearing timers, user info, official privacy settings, blocklist management, profile/status/QR links, groups, communities, newsletters, and `RejectCall`, plus Room database `MIGRATION_1_2` and `FileProvider` / mic / camera permissions.

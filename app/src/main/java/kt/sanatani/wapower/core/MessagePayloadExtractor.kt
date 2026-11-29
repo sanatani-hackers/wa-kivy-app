@@ -106,6 +106,10 @@ object MessagePayloadExtractor {
         if (inner.hasStickerMessage()) {
             return "[Sticker]"
         }
+        if (inner.hasContactMessage()) {
+            val dn = inner.contactMessage.displayName.trim().ifBlank { "Contact" }
+            return "Contact: $dn"
+        }
         return ""
     }
 
@@ -241,6 +245,25 @@ object MessagePayloadExtractor {
                 isViewOnce = false,
                 mediaProto = inner,
                 fileName = "",
+                isForwarded = fwd,
+            )
+        }
+
+        if (inner.hasContactMessage()) {
+            val cm = inner.contactMessage
+            val qid = if (cm.hasContextInfo()) cm.contextInfo.stanzaID else ""
+            val fwd = cm.hasContextInfo() && cm.contextInfo.isForwarded
+            val (cName, cPhone) = MediaAttachmentHelper.parseVCard(cm.vcard, cm.displayName)
+            val bodyText = if (cPhone.isNotBlank()) "$cName\n$cPhone" else cName
+            return ExtractedMessagePayload(
+                msgType = "contact",
+                body = bodyText,
+                preview = "Contact: $cName",
+                mediaMime = "text/x-vcard",
+                quotedId = qid,
+                isViewOnce = false,
+                mediaProto = null,
+                fileName = "$cName.vcf",
                 isForwarded = fwd,
             )
         }

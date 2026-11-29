@@ -257,8 +257,14 @@ class MainActivity : ComponentActivity() {
                                     onToggleChatGhostAlways = { enabled ->
                                         WaClientManager.setChatGhostReadAlways(jid, enabled)
                                     },
-                                    onSendMedia = { uri, mime, name, caption ->
-                                        repo.sendMediaAttachment(jid, uri, mime, name, caption)
+                                    onSendMedia = { uri, mime, name, caption, hdQuality ->
+                                        repo.sendMediaAttachment(jid, uri, mime, name, caption, hdQuality)
+                                    },
+                                    onSendVoiceNote = { file, mime, durationSec, waveform, quotedId ->
+                                        repo.sendVoiceNote(jid, file, mime, durationSec, waveform, quotedId)
+                                    },
+                                    onSendContact = { contactName, phoneOrJid ->
+                                        repo.sendContactCard(jid, contactName, phoneOrJid)
                                     },
                                     onDownloadMedia = { msgId ->
                                         repo.downloadMessageMedia(msgId)

@@ -41,6 +41,7 @@ import kt.sanatani.wapower.features.ReminderFeature
 import kt.sanatani.wapower.jni.NeonizeBridge
 import kt.sanatani.wapower.proto.NeonizeProtos
 import kt.sanatani.wapower.proto.waE2E.WAWebProtobufsE2E.AudioMessage
+import kt.sanatani.wapower.proto.waE2E.WAWebProtobufsE2E.ContactMessage
 import kt.sanatani.wapower.proto.waE2E.WAWebProtobufsE2E.ContextInfo
 import kt.sanatani.wapower.proto.waE2E.WAWebProtobufsE2E.DocumentMessage
 import kt.sanatani.wapower.proto.waE2E.WAWebProtobufsE2E.ExtendedTextMessage
@@ -434,11 +435,101 @@ class WaRepository(
         mimeType: String,
         fileName: String,
         caption: String = "",
+        hdQuality: Boolean = false,
     ): Result<String> = withContext(Dispatchers.IO) {
+        if (mimeType.lowercase().startsWith("image/")) {
+            val prepared = MediaAttachmentHelper.prepareImageBytes(appContext, uri, hdQuality)
+                ?: return@withContext Result.failure(IllegalStateException("Failed to prepare image"))
+            return@withContext sendMediaBytes(
+                chatJidRaw = chatJidRaw,
+                bytes = prepared.bytes,
+                mimeType = prepared.mimeType,
+                fileName = fileName,
+                caption = caption,
+                width = prepared.width,
+                height = prepared.height,
+            )
+        }
         val bytes = runCatching {
             appContext.contentResolver.openInputStream(uri)?.use { it.readBytes() }
         }.getOrNull() ?: return@withContext Result.failure(IllegalStateException("Failed to read file"))
         sendMediaBytes(chatJidRaw, bytes, mimeType, fileName, caption)
+    }
+
+    suspend fun sendVoiceNote(
+        chatJidRaw: String,
+        file: File,
+        mimeType: String,
+        durationSec: Int,
+        waveform: ByteArray,
+        quotedId: String = "",
+    ): Result<String> = withContext(Dispatchers.IO) {
+        val bytes = runCatching { file.readBytes() }.getOrNull()
+            ?: return@withContext Result.failure(IllegalStateException("Missing voice recording"))
+        val res = sendMediaBytes(
+            chatJidRaw = chatJidRaw,
+            bytes = bytes,
+            mimeType = mimeType,
+            fileName = file.name,
+            caption = "Voice Note (${durationSec}s)",
+            isPtt = true,
+            durationSec = durationSec,
+            waveform = waveform,
+            quotedId = quotedId,
+        )
+        runCatching { file.delete() }
+        res
+    }
+
+    suspend fun sendContactCard(
+        chatJidRaw: String,
+        contactName: String,
+        phoneOrJid: String,
+    ): Result<String> = withContext(Dispatchers.IO) {
+        val chatJid = normalizeJid(chatJidRaw)
+        if (chatJid.isBlank()) return@withContext Result.failure(IllegalArgumentException("Invalid chat"))
+        if (!syncMachine.awaitReady(5000L) || !NeonizeBridge.isConnected(sessionUuid)) {
+            return@withContext Result.failure(IllegalStateException("WhatsApp not connected"))
+        }
+        val cleanName = contactName.trim().ifBlank { "Contact" }
+        val vcard = MediaAttachmentHelper.buildVCard(cleanName, phoneOrJid)
+        val e2eMsg = E2EMessage.newBuilder()
+            .setContactMessage(
+                ContactMessage.newBuilder()
+                    .setDisplayName(cleanName)
+                    .setVcard(vcard)
+                    .build()
+            )
+            .build()
+        val resp = NeonizeBridge.sendMessage(sessionUuid, chatJid, e2eMsg).getOrElse {
+            return@withContext Result.failure(it)
+        }
+        val msgId = resp.id.ifBlank { "contact_${System.currentTimeMillis()}" }
+        val ts = MessagePayloadExtractor.normalizeTimestampSec(resp.timestamp)
+            .takeIf { it > 0 } ?: (System.currentTimeMillis() / 1000L)
+        val formattedPhone = WaDisplayFormatter.formatPhoneDisplay(phoneOrJid)
+        db.messageDao().upsertMessage(
+            MessageEntity(
+                id = msgId,
+                chatId = chatJid,
+                fromMe = true,
+                ts = ts,
+                msgType = "contact",
+                body = if (formattedPhone.isNotBlank()) "$cleanName\n$formattedPhone" else cleanName,
+                mediaMime = "text/x-vcard",
+                receiptStatus = "sent",
+                senderPlatform = WaDisplayFormatter.inferSenderPlatform(msgId),
+            )
+        )
+        db.chatDao().upsertChat(
+            jidRaw = chatJid,
+            isGroup = chatJid.endsWith("@g.us"),
+            lastMsgId = msgId,
+            lastPreview = "Contact: $cleanName",
+            lastTs = ts,
+            unreadDelta = 0,
+        )
+        Result.success(msgId)
     }
 
     suspend fun sendMediaBytes(
@@ -449,6 +540,11 @@ class WaRepository(
         caption: String = "",
         isForwarded: Boolean = false,
         isPtt: Boolean = false,
+        durationSec: Int = 0,
+        waveform: ByteArray = ByteArray(0),
+        width: Int = 0,
+        height: Int = 0,
+        quotedId: String = "",
     ): Result<String> = withContext(Dispatchers.IO) {
         val chatJid = normalizeJid(chatJidRaw)
         if (chatJid.isBlank()) return@withContext Result.failure(IllegalArgumentException("Invalid chat"))
@@ -468,8 +564,17 @@ class WaRepository(
             return@withContext Result.failure(it)
         }
 
-        val fwdCtx = if (isForwarded) {
-            ContextInfo.newBuilder().setIsForwarded(true).setForwardingScore(1).build()
+        val ctx = if (isForwarded || quotedId.isNotBlank()) {
+            ContextInfo.newBuilder().apply {
+                if (isForwarded) {
+                    setIsForwarded(true)
+                    setForwardingScore(1)
+                }
+                if (quotedId.isNotBlank()) {
+                    setStanzaID(quotedId)
+                    setRemoteJID(chatJid)
+                }
+            }.build()
         } else {
             null
         }
@@ -485,7 +590,13 @@ class WaRepository(
                     .setFileLength(upload.fileLength.toLong())
                     .setMimetype(mimeType.ifBlank { "image/jpeg" })
                     .setCaption(caption)
-                    .apply { if (fwdCtx != null) setContextInfo(fwdCtx) }
+                    .apply {
+                        if (width > 0 && height > 0) {
+                            setWidth(width)
+                            setHeight(height)
+                        }
+                        if (ctx != null) setContextInfo(ctx)
+                    }
                     .build()
             )
             "video" -> msgBuilder.setVideoMessage(
@@ -498,7 +609,7 @@ class WaRepository(
                     .setFileLength(upload.fileLength.toLong())
                     .setMimetype(mimeType.ifBlank { "video/mp4" })
                     .setCaption(caption)
-                    .apply { if (fwdCtx != null) setContextInfo(fwdCtx) }
+                    .apply { if (ctx != null) setContextInfo(ctx) }
                     .build()
             )
             "audio" -> msgBuilder.setAudioMessage(
@@ -511,7 +622,11 @@ class WaRepository(
                     .setFileLength(upload.fileLength.toLong())
                     .setMimetype(mimeType.ifBlank { "audio/ogg" })
                     .setPTT(isPtt)
-                    .apply { if (fwdCtx != null) setContextInfo(fwdCtx) }
+                    .apply {
+                        if (durationSec > 0) setSeconds(durationSec)
+                        if (waveform.isNotEmpty()) setWaveform(ByteString.copyFrom(waveform))
+                        if (ctx != null) setContextInfo(ctx)
+                    }
                     .build()
             )
             else -> msgBuilder.setDocumentMessage(
@@ -526,7 +641,7 @@ class WaRepository(
                     .setFileName(fileName.ifBlank { "file" })
                     .setTitle(fileName.ifBlank { "file" })
                     .setCaption(caption)
-                    .apply { if (fwdCtx != null) setContextInfo(fwdCtx) }
+                    .apply { if (ctx != null) setContextInfo(ctx) }
                     .build()
             )
         }

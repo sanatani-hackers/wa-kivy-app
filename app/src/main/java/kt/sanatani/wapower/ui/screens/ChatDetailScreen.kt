@@ -1,9 +1,13 @@
 package kt.sanatani.wapower.ui.screens
 
+import android.Manifest
+import android.content.pm.PackageManager
 import android.net.Uri
 import android.provider.OpenableColumns
 import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.core.content.ContextCompat
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
@@ -16,7 +20,10 @@ import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
+import androidx.compose.foundation.gestures.waitForUpOrCancellation
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -56,6 +63,7 @@ import androidx.compose.material.icons.rounded.Call
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.ContentCopy
+import androidx.compose.material.icons.rounded.Delete
 import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.Description
 import androidx.compose.material.icons.rounded.Done
@@ -64,14 +72,15 @@ import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.ErrorOutline
 import androidx.compose.material.icons.rounded.KeyboardArrowDown
 import androidx.compose.material.icons.rounded.Link
+import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.Mic
 import androidx.compose.material.icons.rounded.MusicNote
+import androidx.compose.material.icons.rounded.Pause
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Schedule
 import androidx.compose.material.icons.rounded.SentimentSatisfiedAlt
 import androidx.compose.material.icons.rounded.Shield
 import androidx.compose.material.icons.rounded.Star
-import androidx.compose.material.icons.rounded.Stop
 import androidx.compose.material.icons.rounded.Videocam
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.CircularProgressIndicator
@@ -89,6 +98,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
@@ -102,6 +112,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
@@ -116,16 +127,16 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import androidx.compose.ui.viewinterop.AndroidView
-import androidx.compose.ui.window.Dialog
-import androidx.media3.common.MediaItem
-import androidx.media3.exoplayer.ExoPlayer
-import androidx.media3.ui.PlayerView
 import coil.compose.AsyncImage
 import kotlinx.coroutines.launch
 import kt.sanatani.wapower.core.GhostConfig
 import kt.sanatani.wapower.core.LinkPreviewData
 import kt.sanatani.wapower.core.LinkPreviewFetcher
+import kt.sanatani.wapower.core.MediaAttachmentHelper
+import kt.sanatani.wapower.core.VoiceNotePlayerController
+import kt.sanatani.wapower.core.VoiceNoteRecorder
+import kt.sanatani.wapower.core.VoiceNoteWaveformHelper
+import kt.sanatani.wapower.core.VoicePlaybackState
 import kt.sanatani.wapower.core.WaDisplayFormatter
 import kt.sanatani.wapower.db.ChatListRow
 import kt.sanatani.wapower.db.ContactEntity
@@ -147,6 +158,12 @@ import java.io.File
 import kotlin.math.roundToInt
 
 private val COMPOSER_QUICK_EMOJIS = listOf("😀", "😂", "❤️", "👍", "🔥", "🙏", "🥳", "😍", "🤝", "⚡")
+
+private enum class RecordingUiState {
+    IDLE,
+    HOLDING,
+    LOCKED,
+}
 
 @Composable
 fun ChatDetailScreen(
@@ -170,7 +187,13 @@ fun ChatDetailScreen(
     onCancelSchedule: suspend (String) -> Unit = {},
     onToggleBlueTickAfterReply: (Boolean) -> Unit = {},
     onToggleChatGhostAlways: (Boolean) -> Unit = {},
-    onSendMedia: suspend (Uri, String, String, String) -> Result<String>,
+    onSendMedia: suspend (Uri, String, String, String, Boolean) -> Result<String>,
+    onSendVoiceNote: suspend (File, String, Int, ByteArray, String) -> Result<String> = { _, _, _, _, _ ->
+        Result.failure(IllegalStateException("Voice notes unavailable"))
+    },
+    onSendContact: suspend (String, String) -> Result<String> = { _, _ ->
+        Result.failure(IllegalStateException("Contact share unavailable"))
+    },
     onDownloadMedia: suspend (String) -> Result<String>,
     onSendReaction: suspend (String, String, String) -> Unit,
     onMarkReadManual: () -> Unit,
@@ -204,10 +227,39 @@ fun ChatDetailScreen(
     var downloadingIds by remember { mutableStateOf<Set<String>>(emptySet()) }
     var uploadingMedia by remember { mutableStateOf(false) }
     var statusNotice by remember { mutableStateOf<String?>(null) }
+    var showAttachSheet by remember { mutableStateOf(false) }
+    var showContactShareSheet by remember { mutableStateOf(false) }
+    var stagedAttachment by remember { mutableStateOf<StagedAttachment?>(null) }
+    var pendingCameraOutput by remember { mutableStateOf<Pair<Uri, File>?>(null) }
+
+    var recordingState by remember { mutableStateOf(RecordingUiState.IDLE) }
+    var recordDragX by remember { mutableFloatStateOf(0f) }
+    var recordDragY by remember { mutableFloatStateOf(0f) }
+
+    val voiceRecorder = remember(context) { VoiceNoteRecorder(context) }
+    val voicePlayer = remember(context) { VoiceNotePlayerController(context) }
+    val voiceElapsedSec by voiceRecorder.elapsedSec.collectAsState()
+    val voicePaused by voiceRecorder.isPaused.collectAsState()
+    val voiceLiveAmp by voiceRecorder.liveAmplitude.collectAsState()
+    val voicePlayback by voicePlayer.state.collectAsState()
+
+    DisposableEffect(chatJid) {
+        onDispose {
+            voiceRecorder.cancel()
+            voicePlayer.release()
+        }
+    }
 
     val contactsByJid = remember(contacts) { contacts.associateBy { normalizeJid(it.jid) } }
     val messagesById = remember(messages) { messages.associateBy { it.id } }
     val reversedMessages = remember(messages) { messages.asReversed() }
+    val galleryMessages = remember(messages) {
+        messages.filter { m ->
+            (m.msgType == "image" || m.msgType == "video" || m.msgType == "sticker") &&
+                m.mediaPath.isNotBlank() &&
+                File(m.mediaPath).exists()
+        }
+    }
     val pendingScheduled = remember(scheduledMessages) { scheduledMessages.filter { it.status == "pending" } }
     val showScrollDownFab by remember {
         derivedStateOf { listState.firstVisibleItemIndex > 1 }
@@ -220,22 +272,89 @@ fun ChatDetailScreen(
         }
     }
 
-    val attachmentPicker = rememberLauncherForActivityResult(
+    val galleryPicker = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.PickVisualMedia()
+    ) { uri ->
+        if (uri != null) {
+            val mime = context.contentResolver.getType(uri) ?: "image/jpeg"
+            val fileName = resolveFileName(context, uri)
+            stagedAttachment = StagedAttachment(uri, mime, fileName)
+        }
+    }
+
+    val docPicker = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.OpenDocument()
     ) { uri ->
         if (uri != null) {
             val mime = context.contentResolver.getType(uri) ?: "application/octet-stream"
             val fileName = resolveFileName(context, uri)
+            stagedAttachment = StagedAttachment(uri, mime, fileName)
+        }
+    }
+
+    val audioPicker = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocument()
+    ) { uri ->
+        if (uri != null) {
+            val mime = context.contentResolver.getType(uri) ?: "audio/mpeg"
+            val fileName = resolveFileName(context, uri)
+            stagedAttachment = StagedAttachment(uri, mime, fileName)
+        }
+    }
+
+    val cameraCaptureLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.TakePicture()
+    ) { ok ->
+        val captured = pendingCameraOutput
+        pendingCameraOutput = null
+        if (ok && captured != null && captured.second.exists() && captured.second.length() > 0L) {
+            stagedAttachment = StagedAttachment(captured.first, "image/jpeg", captured.second.name)
+        } else {
+            captured?.second?.delete()
+        }
+    }
+
+    val cameraPermLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestPermission()
+    ) { granted ->
+        if (granted) {
+            val pair = MediaAttachmentHelper.createTempCameraUri(context)
+            pendingCameraOutput = pair
+            cameraCaptureLauncher.launch(pair.first)
+        } else {
+            statusNotice = "Camera permission required to take photos"
+        }
+    }
+
+    val micPermLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestPermission()
+    ) { granted ->
+        if (granted) {
+            statusNotice = "Microphone ready — hold mic button to record"
+        } else {
+            statusNotice = "Microphone permission required for voice notes"
+        }
+    }
+
+    fun finishAndSendVoiceNote() {
+        recordingState = RecordingUiState.IDLE
+        recordDragX = 0f
+        recordDragY = 0f
+        voiceRecorder.stopAndBuild().onSuccess { note ->
+            val qid = replyTo?.id.orEmpty()
+            replyTo = null
             scope.launch {
                 uploadingMedia = true
                 statusNotice = null
-                val res = onSendMedia(uri, mime, fileName, inputText.trim())
-                if (res.isSuccess) {
-                    inputText = ""
-                } else {
-                    statusNotice = res.exceptionOrNull()?.message ?: "Upload failed"
-                }
+                onSendVoiceNote(note.file, note.mimeType, note.durationSec, note.waveform, qid)
+                    .onFailure { err -> statusNotice = err.message ?: "Voice note failed" }
                 uploadingMedia = false
+            }
+        }.onFailure { err ->
+            statusNotice = if (err.message?.contains("short", ignoreCase = true) == true) {
+                "Hold mic longer to record voice note"
+            } else {
+                err.message ?: "Voice note failed"
             }
         }
     }
@@ -578,152 +697,450 @@ fun ChatDetailScreen(
                     }
                 }
 
-                var composerFocused by remember { mutableStateOf(false) }
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 12.dp, vertical = 8.dp),
-                    verticalAlignment = Alignment.Bottom,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
-                    Surface(
-                        color = WaColors.InputBackground,
-                        shape = RoundedCornerShape(WaShapes.PillRadius),
+                WaAnimatedSection(visible = recordingState == RecordingUiState.HOLDING) {
+                    val nearLock = recordDragY < -45f
+                    Row(
                         modifier = Modifier
-                            .weight(1f)
-                            .heightIn(min = WaDimens.ButtonHeight, max = 128.dp),
+                            .fillMaxWidth()
+                            .padding(horizontal = 14.dp, vertical = 4.dp),
+                        horizontalArrangement = Arrangement.End,
+                    ) {
+                        Surface(
+                            color = if (nearLock) WaColors.Primary else WaColors.SurfaceElevated,
+                            shape = RoundedCornerShape(WaShapes.PillRadius),
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.Lock,
+                                    contentDescription = "Slide up to lock",
+                                    tint = if (nearLock) WaColors.ButtonText else WaColors.Primary,
+                                    modifier = Modifier.size(16.dp),
+                                )
+                                Text(
+                                    text = if (nearLock) "Release gesture — locked!" else "Slide up to lock",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = if (nearLock) WaColors.ButtonText else WaColors.TextPrimary,
+                                )
+                            }
+                        }
+                    }
+                }
+
+                var composerFocused by remember { mutableStateOf(false) }
+                if (recordingState == RecordingUiState.LOCKED) {
+                    Surface(
+                        color = WaColors.Surface,
+                        modifier = Modifier.fillMaxWidth(),
                     ) {
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .padding(horizontal = 6.dp, vertical = 4.dp),
-                            verticalAlignment = Alignment.Bottom,
+                                .padding(horizontal = 12.dp, vertical = 8.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp),
                         ) {
-                            IconButton(
-                                onClick = { showEmojiBar = !showEmojiBar },
-                                modifier = Modifier.size(40.dp),
+                            Surface(
+                                color = WaColors.SurfaceElevated,
+                                shape = CircleShape,
+                                modifier = Modifier.size(44.dp),
                             ) {
-                                Icon(
-                                    imageVector = Icons.Rounded.SentimentSatisfiedAlt,
-                                    contentDescription = "Quick emojis",
-                                    tint = if (showEmojiBar) WaColors.Primary else WaColors.TextSecondary,
-                                    modifier = Modifier.size(21.dp),
-                                )
-                            }
-
-                            Box(
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .padding(vertical = 9.dp, horizontal = 4.dp),
-                                contentAlignment = Alignment.CenterStart,
-                            ) {
-                                if (inputText.isEmpty()) {
-                                    Text(
-                                        text = if (editingMsg != null) "Edit message" else "Message",
-                                        style = MaterialTheme.typography.bodyLarge,
-                                        color = WaColors.TextMuted,
+                                IconButton(
+                                    onClick = {
+                                        voiceRecorder.cancel()
+                                        recordingState = RecordingUiState.IDLE
+                                        statusNotice = "Voice note discarded"
+                                    },
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.Delete,
+                                        contentDescription = "Discard voice note",
+                                        tint = WaColors.Danger,
                                     )
                                 }
-                                BasicTextField(
-                                    value = inputText,
-                                    onValueChange = { next ->
-                                        val wasBlank = inputText.isBlank()
-                                        inputText = next
-                                        val nowBlank = next.isBlank()
-                                        if (editingMsg == null && wasBlank != nowBlank) {
-                                            onTypingChanged(!nowBlank)
-                                        }
-                                    },
-                                    maxLines = 4,
-                                    textStyle = MaterialTheme.typography.bodyLarge.copy(color = WaColors.TextPrimary),
-                                    cursorBrush = SolidColor(WaColors.Primary),
+                            }
+
+                            Surface(
+                                color = WaColors.InputBackground,
+                                shape = RoundedCornerShape(WaShapes.PillRadius),
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .height(WaDimens.ButtonHeight),
+                            ) {
+                                Row(
                                     modifier = Modifier
-                                        .fillMaxWidth()
-                                        .onFocusChanged { composerFocused = it.isFocused },
-                                )
+                                        .fillMaxSize()
+                                        .padding(horizontal = 12.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                ) {
+                                    Box(
+                                        modifier = Modifier
+                                            .size(9.dp)
+                                            .clip(CircleShape)
+                                            .background(if (voicePaused) WaColors.TextMuted else WaColors.Danger),
+                                    )
+                                    Text(
+                                        text = VoiceNoteWaveformHelper.formatDurationMs(voiceElapsedSec * 1000L),
+                                        style = MaterialTheme.typography.titleSmall,
+                                        color = WaColors.TextPrimary,
+                                    )
+                                    Box(
+                                        modifier = Modifier
+                                            .weight(1f)
+                                            .height(6.dp)
+                                            .clip(RoundedCornerShape(3.dp))
+                                            .background(WaColors.SurfaceElevated),
+                                    ) {
+                                        Box(
+                                            modifier = Modifier
+                                                .fillMaxWidth(if (voicePaused) 0.15f else voiceLiveAmp.coerceIn(0.08f, 1f))
+                                                .height(6.dp)
+                                                .clip(RoundedCornerShape(3.dp))
+                                                .background(WaColors.Primary),
+                                        )
+                                    }
+                                    IconButton(
+                                        onClick = { voiceRecorder.togglePause() },
+                                        modifier = Modifier.size(36.dp),
+                                    ) {
+                                        Icon(
+                                            imageVector = if (voicePaused) Icons.Rounded.Mic else Icons.Rounded.Pause,
+                                            contentDescription = if (voicePaused) "Resume" else "Pause",
+                                            tint = WaColors.Primary,
+                                        )
+                                    }
+                                }
                             }
 
-                            IconButton(
-                                onClick = { showStealthSheet = true },
-                                modifier = Modifier.size(38.dp),
+                            Surface(
+                                color = WaColors.ButtonBackground,
+                                shape = CircleShape,
+                                modifier = Modifier.size(WaDimens.ButtonHeight),
                             ) {
-                                Icon(
-                                    imageVector = Icons.Rounded.Schedule,
-                                    contentDescription = "Schedule message",
-                                    tint = if (pendingScheduled.isNotEmpty()) WaColors.Primary else WaColors.TextSecondary,
-                                    modifier = Modifier.size(19.dp),
-                                )
-                            }
-
-                            IconButton(
-                                onClick = {
-                                    attachmentPicker.launch(arrayOf("image/*", "video/*", "audio/*", "*/*"))
-                                },
-                                enabled = !uploadingMedia,
-                                modifier = Modifier.size(38.dp),
-                            ) {
-                                if (uploadingMedia) {
-                                    CircularProgressIndicator(
-                                        modifier = Modifier.size(18.dp),
-                                        strokeWidth = 2.dp,
-                                        color = WaColors.Primary,
-                                    )
-                                } else {
-                                    Icon(
-                                        imageVector = Icons.Rounded.AttachFile,
-                                        contentDescription = "Attach",
-                                        tint = if (composerFocused) WaColors.Primary else WaColors.TextSecondary,
-                                        modifier = Modifier.size(20.dp),
-                                    )
+                                IconButton(
+                                    onClick = { finishAndSendVoiceNote() },
+                                    enabled = !uploadingMedia,
+                                ) {
+                                    if (uploadingMedia) {
+                                        CircularProgressIndicator(
+                                            modifier = Modifier.size(20.dp),
+                                            strokeWidth = 2.dp,
+                                            color = WaColors.ButtonText,
+                                        )
+                                    } else {
+                                        Icon(
+                                            imageVector = Icons.AutoMirrored.Rounded.Send,
+                                            contentDescription = "Send voice note",
+                                            tint = WaColors.ButtonText,
+                                        )
+                                    }
                                 }
                             }
                         }
                     }
-
-                    val hasText = inputText.isNotBlank()
-                    Surface(
-                        color = if (hasText || editingMsg != null) WaColors.ButtonBackground else WaColors.SurfaceElevated,
-                        shape = CircleShape,
-                        modifier = Modifier.size(WaDimens.ButtonHeight),
+                } else {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 12.dp, vertical = 8.dp),
+                        verticalAlignment = Alignment.Bottom,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
                     ) {
-                        IconButton(
-                            onClick = {
-                                val text = inputText.trim()
-                                val targetEdit = editingMsg
-                                when {
-                                    targetEdit != null && text.isNotEmpty() -> {
-                                        inputText = ""
-                                        editingMsg = null
-                                        scope.launch {
-                                            onEditMessage(targetEdit.id, text).onFailure { err ->
-                                                statusNotice = err.message ?: "Edit failed"
-                                            }
-                                        }
-                                    }
-                                    text.isNotEmpty() -> {
-                                        val qid = replyTo?.id.orEmpty()
-                                        inputText = ""
-                                        replyTo = null
-                                        showEmojiBar = false
-                                        onTypingChanged(false)
-                                        scope.launch { onSendText(text, qid) }
-                                    }
-                                    else -> {
-                                        statusNotice = "Hold-to-record Voice Notes arrives in Step 4 — tap 📎 to attach audio now."
+                        Surface(
+                            color = WaColors.InputBackground,
+                            shape = RoundedCornerShape(WaShapes.PillRadius),
+                            modifier = Modifier
+                                .weight(1f)
+                                .heightIn(min = WaDimens.ButtonHeight, max = 128.dp),
+                        ) {
+                            if (recordingState == RecordingUiState.HOLDING) {
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .height(WaDimens.ButtonHeight)
+                                        .padding(horizontal = 14.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                ) {
+                                    Box(
+                                        modifier = Modifier
+                                            .size(9.dp)
+                                            .clip(CircleShape)
+                                            .background(WaColors.Danger),
+                                    )
+                                    Text(
+                                        text = VoiceNoteWaveformHelper.formatDurationMs(voiceElapsedSec * 1000L),
+                                        style = MaterialTheme.typography.titleSmall,
+                                        color = WaColors.TextPrimary,
+                                    )
+                                    val nearCancel = recordDragX < -55f
+                                    Text(
+                                        text = if (nearCancel) "Release to cancel" else "< Slide left to cancel",
+                                        style = MaterialTheme.typography.bodyMedium,
+                                        color = if (nearCancel) WaColors.Danger else WaColors.TextSecondary,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                        modifier = Modifier.weight(1f),
+                                    )
+                                    Box(
+                                        modifier = Modifier
+                                            .width(40.dp)
+                                            .height(6.dp)
+                                            .clip(RoundedCornerShape(3.dp))
+                                            .background(WaColors.SurfaceElevated),
+                                    ) {
+                                        Box(
+                                            modifier = Modifier
+                                                .fillMaxWidth(voiceLiveAmp.coerceIn(0.1f, 1f))
+                                                .height(6.dp)
+                                                .clip(RoundedCornerShape(3.dp))
+                                                .background(WaColors.Primary),
+                                        )
                                     }
                                 }
-                            },
-                        ) {
-                            Icon(
-                                imageVector = when {
-                                    editingMsg != null -> Icons.Rounded.Check
-                                    hasText -> Icons.AutoMirrored.Rounded.Send
-                                    else -> Icons.Rounded.Mic
-                                },
-                                contentDescription = if (editingMsg != null) "Save edit" else if (hasText) "Send" else "Voice note",
-                                tint = if (hasText || editingMsg != null) WaColors.ButtonText else WaColors.Primary,
-                                modifier = Modifier.size(20.dp),
-                            )
+                            } else {
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(horizontal = 6.dp, vertical = 4.dp),
+                                    verticalAlignment = Alignment.Bottom,
+                                ) {
+                                    IconButton(
+                                        onClick = { showEmojiBar = !showEmojiBar },
+                                        modifier = Modifier.size(40.dp),
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Rounded.SentimentSatisfiedAlt,
+                                            contentDescription = "Quick emojis",
+                                            tint = if (showEmojiBar) WaColors.Primary else WaColors.TextSecondary,
+                                            modifier = Modifier.size(21.dp),
+                                        )
+                                    }
+
+                                    Box(
+                                        modifier = Modifier
+                                            .weight(1f)
+                                            .padding(vertical = 9.dp, horizontal = 4.dp),
+                                        contentAlignment = Alignment.CenterStart,
+                                    ) {
+                                        if (inputText.isEmpty()) {
+                                            Text(
+                                                text = if (editingMsg != null) "Edit message" else "Message",
+                                                style = MaterialTheme.typography.bodyLarge,
+                                                color = WaColors.TextMuted,
+                                            )
+                                        }
+                                        BasicTextField(
+                                            value = inputText,
+                                            onValueChange = { next ->
+                                                val wasBlank = inputText.isBlank()
+                                                inputText = next
+                                                val nowBlank = next.isBlank()
+                                                if (editingMsg == null && wasBlank != nowBlank) {
+                                                    onTypingChanged(!nowBlank)
+                                                }
+                                            },
+                                            maxLines = 4,
+                                            textStyle = MaterialTheme.typography.bodyLarge.copy(color = WaColors.TextPrimary),
+                                            cursorBrush = SolidColor(WaColors.Primary),
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .onFocusChanged { composerFocused = it.isFocused },
+                                        )
+                                    }
+
+                                    IconButton(
+                                        onClick = { showStealthSheet = true },
+                                        modifier = Modifier.size(38.dp),
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Rounded.Schedule,
+                                            contentDescription = "Schedule message",
+                                            tint = if (pendingScheduled.isNotEmpty()) WaColors.Primary else WaColors.TextSecondary,
+                                            modifier = Modifier.size(19.dp),
+                                        )
+                                    }
+
+                                    IconButton(
+                                        onClick = { showAttachSheet = true },
+                                        enabled = !uploadingMedia,
+                                        modifier = Modifier.size(38.dp),
+                                    ) {
+                                        if (uploadingMedia) {
+                                            CircularProgressIndicator(
+                                                modifier = Modifier.size(18.dp),
+                                                strokeWidth = 2.dp,
+                                                color = WaColors.Primary,
+                                            )
+                                        } else {
+                                            Icon(
+                                                imageVector = Icons.Rounded.AttachFile,
+                                                contentDescription = "Attach",
+                                                tint = if (composerFocused) WaColors.Primary else WaColors.TextSecondary,
+                                                modifier = Modifier.size(20.dp),
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        }
+
+                        val hasText = inputText.isNotBlank()
+                        if (hasText || editingMsg != null) {
+                            Surface(
+                                color = WaColors.ButtonBackground,
+                                shape = CircleShape,
+                                modifier = Modifier.size(WaDimens.ButtonHeight),
+                            ) {
+                                IconButton(
+                                    onClick = {
+                                        val text = inputText.trim()
+                                        val targetEdit = editingMsg
+                                        when {
+                                            targetEdit != null && text.isNotEmpty() -> {
+                                                inputText = ""
+                                                editingMsg = null
+                                                scope.launch {
+                                                    onEditMessage(targetEdit.id, text).onFailure { err ->
+                                                        statusNotice = err.message ?: "Edit failed"
+                                                    }
+                                                }
+                                            }
+                                            text.isNotEmpty() -> {
+                                                val qid = replyTo?.id.orEmpty()
+                                                inputText = ""
+                                                replyTo = null
+                                                showEmojiBar = false
+                                                onTypingChanged(false)
+                                                scope.launch { onSendText(text, qid) }
+                                            }
+                                        }
+                                    },
+                                ) {
+                                    Icon(
+                                        imageVector = if (editingMsg != null) Icons.Rounded.Check else Icons.AutoMirrored.Rounded.Send,
+                                        contentDescription = if (editingMsg != null) "Save edit" else "Send",
+                                        tint = WaColors.ButtonText,
+                                        modifier = Modifier.size(20.dp),
+                                    )
+                                }
+                            }
+                        } else {
+                            val isHolding = recordingState == RecordingUiState.HOLDING
+                            val holdScale = if (isHolding) 1.18f else 1f
+                            Surface(
+                                color = if (isHolding) WaColors.Primary else WaColors.SurfaceElevated,
+                                shape = CircleShape,
+                                modifier = Modifier
+                                    .size(WaDimens.ButtonHeight)
+                                    .graphicsLayer {
+                                        scaleX = holdScale
+                                        scaleY = holdScale
+                                        translationX = if (isHolding) recordDragX.coerceIn(-120f, 0f) else 0f
+                                        translationY = if (isHolding) recordDragY.coerceIn(-90f, 0f) else 0f
+                                    }
+                                    .pointerInput(chatJid, editingMsg) {
+                                        awaitEachGesture {
+                                            val down = awaitFirstDown(requireUnconsumed = false)
+                                            val hasMicPerm = ContextCompat.checkSelfPermission(
+                                                context,
+                                                Manifest.permission.RECORD_AUDIO,
+                                            ) == PackageManager.PERMISSION_GRANTED
+                                            if (!hasMicPerm) {
+                                                waitForUpOrCancellation()
+                                                micPermLauncher.launch(Manifest.permission.RECORD_AUDIO)
+                                                return@awaitEachGesture
+                                            }
+
+                                            val started = voiceRecorder.start()
+                                            if (started.isFailure) {
+                                                waitForUpOrCancellation()
+                                                statusNotice = started.exceptionOrNull()?.message ?: "Microphone busy"
+                                                return@awaitEachGesture
+                                            }
+
+                                            haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                                            recordingState = RecordingUiState.HOLDING
+                                            recordDragX = 0f
+                                            recordDragY = 0f
+                                            val pressStartMs = System.currentTimeMillis()
+                                            var dx = 0f
+                                            var dy = 0f
+                                            var lockedOrCancelled = false
+                                            var handledUp = false
+
+                                            try {
+                                                while (true) {
+                                                    val event = awaitPointerEvent()
+                                                    val change = event.changes.firstOrNull { it.id == down.id }
+                                                        ?: event.changes.firstOrNull()
+                                                    if (change == null || !change.pressed) {
+                                                        break
+                                                    }
+                                                    val delta = change.position - change.previousPosition
+                                                    dx += delta.x
+                                                    dy += delta.y
+                                                    change.consume()
+                                                    recordDragX = dx.coerceIn(-160f, 16f)
+                                                    recordDragY = dy.coerceIn(-140f, 16f)
+
+                                                    if (dx < -110f) {
+                                                        lockedOrCancelled = true
+                                                        haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                                                        voiceRecorder.cancel()
+                                                        recordingState = RecordingUiState.IDLE
+                                                        recordDragX = 0f
+                                                        recordDragY = 0f
+                                                        statusNotice = "Voice note discarded"
+                                                        break
+                                                    }
+                                                    if (dy < -90f) {
+                                                        lockedOrCancelled = true
+                                                        haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                                                        recordDragX = 0f
+                                                        recordDragY = 0f
+                                                        recordingState = RecordingUiState.LOCKED
+                                                        break
+                                                    }
+                                                }
+
+                                                if (!lockedOrCancelled) {
+                                                    handledUp = true
+                                                    val heldMs = System.currentTimeMillis() - pressStartMs
+                                                    if (heldMs < 350L) {
+                                                        voiceRecorder.cancel()
+                                                        recordingState = RecordingUiState.IDLE
+                                                        recordDragX = 0f
+                                                        recordDragY = 0f
+                                                        statusNotice = "Hold mic to record voice note — release to send"
+                                                    } else {
+                                                        finishAndSendVoiceNote()
+                                                    }
+                                                }
+                                            } finally {
+                                                if (!lockedOrCancelled && !handledUp && recordingState == RecordingUiState.HOLDING) {
+                                                    voiceRecorder.cancel()
+                                                    recordingState = RecordingUiState.IDLE
+                                                    recordDragX = 0f
+                                                    recordDragY = 0f
+                                                }
+                                            }
+                                        }
+                                    },
+                            ) {
+                                Box(contentAlignment = Alignment.Center) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.Mic,
+                                        contentDescription = "Hold to record voice note",
+                                        tint = if (isHolding) WaColors.ButtonText else WaColors.Primary,
+                                        modifier = Modifier.size(21.dp),
+                                    )
+                                }
+                            }
                         }
                     }
                 }
@@ -799,6 +1216,7 @@ fun ChatDetailScreen(
                             isFirstInGroup = !sameSenderAsAbove || isDayBoundaryTop,
                             isSelected = isSelected,
                             isDownloading = msg.id in downloadingIds,
+                            voicePlayback = voicePlayback,
                             onSwipeReply = {
                                 haptics.performHapticFeedback(HapticFeedbackType.LongPress)
                                 editingMsg = null
@@ -809,7 +1227,14 @@ fun ChatDetailScreen(
                                     inMultiSelect -> {
                                         selectedMsgIds = if (isSelected) selectedMsgIds - msg.id else selectedMsgIds + msg.id
                                     }
-                                    msg.mediaPath.isNotBlank() && File(msg.mediaPath).exists() -> {
+                                    msg.msgType == "audio" && msg.mediaPath.isNotBlank() && File(msg.mediaPath).exists() -> {
+                                        voicePlayer.togglePlay(msg.id, msg.mediaPath)
+                                    }
+                                    msg.msgType == "document" && msg.mediaPath.isNotBlank() && File(msg.mediaPath).exists() -> {
+                                        MediaAttachmentHelper.shareLocalMedia(context, File(msg.mediaPath), msg.mediaMime)
+                                            .onFailure { err -> statusNotice = err.message ?: "Open failed" }
+                                    }
+                                    msg.msgType in setOf("image", "video", "sticker") && msg.mediaPath.isNotBlank() && File(msg.mediaPath).exists() -> {
                                         mediaViewerMsg = msg
                                     }
                                 }
@@ -830,7 +1255,24 @@ fun ChatDetailScreen(
                                     downloadingIds = downloadingIds - msg.id
                                 }
                             },
-                            onOpenMedia = { mediaViewerMsg = msg },
+                            onOpenMedia = {
+                                when {
+                                    msg.msgType == "audio" && msg.mediaPath.isNotBlank() && File(msg.mediaPath).exists() -> {
+                                        voicePlayer.togglePlay(msg.id, msg.mediaPath)
+                                    }
+                                    msg.msgType == "document" && msg.mediaPath.isNotBlank() && File(msg.mediaPath).exists() -> {
+                                        MediaAttachmentHelper.shareLocalMedia(context, File(msg.mediaPath), msg.mediaMime)
+                                            .onFailure { err -> statusNotice = err.message ?: "Open failed" }
+                                    }
+                                    else -> mediaViewerMsg = msg
+                                }
+                            },
+                            onSeekVoice = { id, fraction -> voicePlayer.seekToFraction(id, fraction) },
+                            onCycleVoiceSpeed = { voicePlayer.cycleSpeed() },
+                            onCopyContactPhone = { phone ->
+                                clipboard.setText(AnnotatedString(phone))
+                                statusNotice = "Copied $phone"
+                            },
                         )
                     }
                 }
@@ -1023,9 +1465,94 @@ fun ChatDetailScreen(
     }
 
     mediaViewerMsg?.let { msg ->
-        MediaViewerDialog(
-            msg = msg,
+        val itemsForViewer = remember(galleryMessages, msg.id) {
+            if (galleryMessages.any { it.id == msg.id }) galleryMessages else listOf(msg)
+        }
+        FullscreenMediaViewerDialog(
+            mediaMessages = itemsForViewer,
+            initialMsgId = msg.id,
+            resolveSender = { item ->
+                if (item.fromMe) "You" else resolvePersonName(item.senderId, title)
+            },
+            onNotice = { notice -> statusNotice = notice },
             onDismiss = { mediaViewerMsg = null },
+        )
+    }
+
+    if (showAttachSheet) {
+        AttachmentPickerSheet(
+            onDismiss = { showAttachSheet = false },
+            onPickGallery = {
+                showAttachSheet = false
+                galleryPicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageAndVideo))
+            },
+            onTakePhoto = {
+                showAttachSheet = false
+                val hasCamPerm = ContextCompat.checkSelfPermission(
+                    context,
+                    Manifest.permission.CAMERA,
+                ) == PackageManager.PERMISSION_GRANTED
+                if (hasCamPerm) {
+                    val pair = MediaAttachmentHelper.createTempCameraUri(context)
+                    pendingCameraOutput = pair
+                    cameraCaptureLauncher.launch(pair.first)
+                } else {
+                    cameraPermLauncher.launch(Manifest.permission.CAMERA)
+                }
+            },
+            onPickDocument = {
+                showAttachSheet = false
+                docPicker.launch(arrayOf("*/*"))
+            },
+            onPickAudio = {
+                showAttachSheet = false
+                audioPicker.launch(arrayOf("audio/*"))
+            },
+            onPickContact = {
+                showAttachSheet = false
+                showContactShareSheet = true
+            },
+        )
+    }
+
+    stagedAttachment?.let { staged ->
+        MediaCaptionPreviewDialog(
+            staged = staged,
+            initialCaption = inputText.trim(),
+            uploading = uploadingMedia,
+            onDismiss = {
+                if (!uploadingMedia) stagedAttachment = null
+            },
+            onSend = { caption, hdQuality ->
+                scope.launch {
+                    uploadingMedia = true
+                    statusNotice = null
+                    val res = onSendMedia(staged.uri, staged.mimeType, staged.fileName, caption, hdQuality)
+                    uploadingMedia = false
+                    if (res.isSuccess) {
+                        inputText = ""
+                        stagedAttachment = null
+                    } else {
+                        statusNotice = res.exceptionOrNull()?.message ?: "Upload failed"
+                    }
+                }
+            },
+        )
+    }
+
+    if (showContactShareSheet) {
+        ContactSharePickerSheet(
+            contacts = contacts,
+            onDismiss = { showContactShareSheet = false },
+            onSelectContact = { displayName, phoneOrJid ->
+                showContactShareSheet = false
+                scope.launch {
+                    uploadingMedia = true
+                    onSendContact(displayName, phoneOrJid)
+                        .onFailure { err -> statusNotice = err.message ?: "Contact send failed" }
+                    uploadingMedia = false
+                }
+            },
         )
     }
 
@@ -1086,12 +1613,16 @@ private fun MessageBubbleRow(
     isFirstInGroup: Boolean,
     isSelected: Boolean,
     isDownloading: Boolean,
+    voicePlayback: VoicePlaybackState,
     onSwipeReply: () -> Unit,
     onTap: () -> Unit,
     onLongPress: () -> Unit,
     onOpenCaptureSheet: () -> Unit,
     onDownloadClick: () -> Unit,
     onOpenMedia: () -> Unit,
+    onSeekVoice: (String, Float) -> Unit,
+    onCycleVoiceSpeed: () -> Unit,
+    onCopyContactPhone: (String) -> Unit,
 ) {
     val dragHaptics = LocalHapticFeedback.current
     var dragOffset by remember { mutableFloatStateOf(0f) }
@@ -1321,12 +1852,16 @@ private fun MessageBubbleRow(
                         }
                     }
 
-                    if (msg.msgType in setOf("image", "sticker", "video", "audio", "document")) {
+                    if (msg.msgType in setOf("image", "sticker", "video", "audio", "document", "contact")) {
                         MediaAttachmentBlock(
                             msg = msg,
                             isDownloading = isDownloading,
+                            voicePlayback = voicePlayback,
                             onDownloadClick = onDownloadClick,
                             onOpenMedia = onOpenMedia,
+                            onSeekVoice = { fraction -> onSeekVoice(msg.id, fraction) },
+                            onCycleVoiceSpeed = onCycleVoiceSpeed,
+                            onCopyContactPhone = onCopyContactPhone,
                         )
                     }
 
@@ -1335,7 +1870,10 @@ private fun MessageBubbleRow(
                     } else {
                         msg.body
                     }
-                    if (displayText.isNotBlank()) {
+                    val hideRedundantMediaCaption =
+                        (msg.msgType == "contact" && !msg.isDeleted) ||
+                            (msg.msgType == "audio" && (displayText.startsWith("Voice Note") || displayText == "Audio"))
+                    if (displayText.isNotBlank() && !hideRedundantMediaCaption) {
                         val richText = remember(displayText) { WaMarkdown.formatRich(displayText) }
                         Text(
                             text = richText,
@@ -1452,8 +1990,12 @@ private fun StatusPill(text: String, color: Color) {
 private fun MediaAttachmentBlock(
     msg: MessageEntity,
     isDownloading: Boolean,
+    voicePlayback: VoicePlaybackState,
     onDownloadClick: () -> Unit,
     onOpenMedia: () -> Unit,
+    onSeekVoice: (Float) -> Unit,
+    onCycleVoiceSpeed: () -> Unit,
+    onCopyContactPhone: (String) -> Unit,
 ) {
     val hasLocalFile = msg.mediaPath.isNotBlank() && File(msg.mediaPath).exists()
     when {
@@ -1470,7 +2012,7 @@ private fun MediaAttachmentBlock(
             )
         }
 
-        (msg.msgType == "video" || msg.msgType == "audio") && hasLocalFile -> {
+        msg.msgType == "video" && hasLocalFile -> {
             Surface(
                 color = Color.Black.copy(alpha = 0.28f),
                 shape = RoundedCornerShape(WaShapes.InputRadius),
@@ -1483,9 +2025,17 @@ private fun MediaAttachmentBlock(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(10.dp),
                 ) {
-                    Icon(Icons.Rounded.PlayArrow, contentDescription = "Play", tint = WaColors.Primary, modifier = Modifier.size(20.dp))
+                    Surface(
+                        color = WaColors.Primary,
+                        shape = CircleShape,
+                        modifier = Modifier.size(34.dp),
+                    ) {
+                        Box(contentAlignment = Alignment.Center) {
+                            Icon(Icons.Rounded.PlayArrow, contentDescription = "Play video", tint = WaColors.ButtonText, modifier = Modifier.size(20.dp))
+                        }
+                    }
                     Text(
-                        text = if (msg.msgType == "video") "Play video" else "Play audio",
+                        text = "Play video",
                         style = MaterialTheme.typography.bodyMedium,
                         color = WaColors.TextPrimary,
                     )
@@ -1493,10 +2043,30 @@ private fun MediaAttachmentBlock(
             }
         }
 
+        msg.msgType == "audio" && hasLocalFile -> {
+            VoiceNoteBubblePlayer(
+                msg = msg,
+                playback = voicePlayback,
+                onTogglePlay = onOpenMedia,
+                onSeekFraction = onSeekVoice,
+                onCycleSpeed = onCycleVoiceSpeed,
+            )
+        }
+
+        msg.msgType == "contact" -> {
+            ContactCardBubbleBlock(
+                msg = msg,
+                onCopyPhone = onCopyContactPhone,
+            )
+        }
+
         msg.msgType == "document" && hasLocalFile -> {
             Surface(
                 color = Color.Black.copy(alpha = 0.28f),
                 shape = RoundedCornerShape(WaShapes.InputRadius),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clickable(onClick = onOpenMedia),
             ) {
                 Row(
                     modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
@@ -1530,83 +2100,6 @@ private fun MediaAttachmentBlock(
                     Icon(Icons.Rounded.Download, contentDescription = null, tint = WaColors.Primary, modifier = Modifier.size(16.dp))
                     Spacer(Modifier.width(6.dp))
                     Text("Load ${msg.msgType}", color = WaColors.TextPrimary)
-                }
-            }
-        }
-    }
-}
-
-@Composable
-private fun MediaViewerDialog(
-    msg: MessageEntity,
-    onDismiss: () -> Unit,
-) {
-    val context = LocalContext.current
-    val file = File(msg.mediaPath)
-
-    Dialog(onDismissRequest = onDismiss) {
-        Surface(
-            color = WaColors.Surface,
-            shape = RoundedCornerShape(WaShapes.CardRadius),
-            modifier = Modifier.fillMaxWidth(),
-        ) {
-            Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                ) {
-                    Text(
-                        text = msg.msgType.replaceFirstChar { it.uppercase() },
-                        style = MaterialTheme.typography.titleMedium,
-                        color = WaColors.TextPrimary,
-                    )
-                    IconButton(onClick = onDismiss) {
-                        Icon(Icons.Rounded.Close, contentDescription = "Close", tint = WaColors.TextSecondary)
-                    }
-                }
-
-                if (msg.msgType == "image" || msg.msgType == "sticker") {
-                    AsyncImage(
-                        model = file,
-                        contentDescription = msg.msgType,
-                        contentScale = ContentScale.Fit,
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .heightIn(max = 420.dp)
-                            .clip(RoundedCornerShape(WaShapes.InputRadius)),
-                    )
-                } else if (msg.msgType == "video" || msg.msgType == "audio") {
-                    val player = remember(msg.mediaPath) {
-                        ExoPlayer.Builder(context).build().apply {
-                            setMediaItem(MediaItem.fromUri(Uri.fromFile(file)))
-                            prepare()
-                            playWhenReady = true
-                        }
-                    }
-                    DisposableEffect(player) {
-                        onDispose { player.release() }
-                    }
-                    AndroidView(
-                        factory = { ctx ->
-                            PlayerView(ctx).apply {
-                                this.player = player
-                                useController = true
-                            }
-                        },
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .height(if (msg.msgType == "video") 260.dp else 96.dp)
-                            .clip(RoundedCornerShape(WaShapes.InputRadius)),
-                    )
-                } else {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    ) {
-                        Icon(Icons.Rounded.Stop, contentDescription = null, tint = WaColors.TextSecondary)
-                        Text(file.absolutePath, style = MaterialTheme.typography.labelMedium, color = WaColors.TextSecondary)
-                    }
                 }
             }
         }
