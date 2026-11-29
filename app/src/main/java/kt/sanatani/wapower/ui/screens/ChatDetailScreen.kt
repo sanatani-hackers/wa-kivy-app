@@ -4,8 +4,13 @@ import android.net.Uri
 import android.provider.OpenableColumns
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
@@ -34,35 +39,46 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
-import androidx.compose.ui.focus.onFocusChanged
-import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
+import androidx.compose.material.icons.automirrored.rounded.Forward
 import androidx.compose.material.icons.automirrored.rounded.Reply
 import androidx.compose.material.icons.automirrored.rounded.Send
 import androidx.compose.material.icons.rounded.AttachFile
 import androidx.compose.material.icons.rounded.Call
+import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.ContentCopy
+import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.Description
+import androidx.compose.material.icons.rounded.Done
 import androidx.compose.material.icons.rounded.DoneAll
 import androidx.compose.material.icons.rounded.Download
+import androidx.compose.material.icons.rounded.ErrorOutline
+import androidx.compose.material.icons.rounded.KeyboardArrowDown
+import androidx.compose.material.icons.rounded.Link
+import androidx.compose.material.icons.rounded.Mic
 import androidx.compose.material.icons.rounded.MusicNote
 import androidx.compose.material.icons.rounded.PlayArrow
+import androidx.compose.material.icons.rounded.Schedule
+import androidx.compose.material.icons.rounded.SentimentSatisfiedAlt
+import androidx.compose.material.icons.rounded.Shield
+import androidx.compose.material.icons.rounded.Star
 import androidx.compose.material.icons.rounded.Stop
 import androidx.compose.material.icons.rounded.Videocam
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
@@ -73,6 +89,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -82,11 +99,18 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.IntOffset
@@ -100,10 +124,19 @@ import androidx.media3.ui.PlayerView
 import coil.compose.AsyncImage
 import kotlinx.coroutines.launch
 import kt.sanatani.wapower.core.GhostConfig
+import kt.sanatani.wapower.core.LinkPreviewData
+import kt.sanatani.wapower.core.LinkPreviewFetcher
+import kt.sanatani.wapower.core.WaDisplayFormatter
 import kt.sanatani.wapower.db.ChatListRow
+import kt.sanatani.wapower.db.ContactEntity
 import kt.sanatani.wapower.db.MessageEntity
+import kt.sanatani.wapower.db.ScheduledMessageEntity
+import kt.sanatani.wapower.db.normalizeJid
 import kt.sanatani.wapower.ui.components.WaAnimatedSection
 import kt.sanatani.wapower.ui.components.WaAvatar
+import kt.sanatani.wapower.ui.components.WaMarkdown
+import kt.sanatani.wapower.ui.components.dayBucketKey
+import kt.sanatani.wapower.ui.components.formatDateDividerLabel
 import kt.sanatani.wapower.ui.components.formatMessageTime
 import kt.sanatani.wapower.ui.components.formatShortTime
 import kt.sanatani.wapower.ui.theme.WaColors
@@ -113,17 +146,30 @@ import org.json.JSONObject
 import java.io.File
 import kotlin.math.roundToInt
 
-private val QUICK_REACTIONS = listOf("👍", "❤️", "😂", "😮", "😢", "🙏")
+private val COMPOSER_QUICK_EMOJIS = listOf("😀", "😂", "❤️", "👍", "🔥", "🙏", "🥳", "😍", "🤝", "⚡")
 
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun ChatDetailScreen(
     chatJid: String,
     chatRow: ChatListRow?,
     messages: List<MessageEntity>,
+    allChats: List<ChatListRow> = emptyList(),
+    contacts: List<ContactEntity> = emptyList(),
+    scheduledMessages: List<ScheduledMessageEntity> = emptyList(),
     ghostConfig: GhostConfig,
+    blueTickAfterReply: Boolean = false,
+    chatGhostReadAlways: Boolean = false,
     onBack: () -> Unit,
     onSendText: suspend (String, String) -> Unit,
+    onEditMessage: suspend (String, String) -> Result<Unit> = { _, _ -> Result.failure(IllegalStateException("Unavailable")) },
+    onDeleteForMe: suspend (List<String>) -> Unit = {},
+    onDeleteForEveryone: suspend (String, String) -> Result<Unit> = { _, _ -> Result.failure(IllegalStateException("Unavailable")) },
+    onForwardMessages: suspend (List<String>, List<MessageEntity>, Boolean) -> Result<Int> = { _, _, _ -> Result.failure(IllegalStateException("Unavailable")) },
+    onToggleStar: suspend (String, Boolean) -> Unit = { _, _ -> },
+    onScheduleMessage: suspend (String, String, Long) -> String = { _, _, _ -> "" },
+    onCancelSchedule: suspend (String) -> Unit = {},
+    onToggleBlueTickAfterReply: (Boolean) -> Unit = {},
+    onToggleChatGhostAlways: (Boolean) -> Unit = {},
     onSendMedia: suspend (Uri, String, String, String) -> Result<String>,
     onDownloadMedia: suspend (String) -> Result<String>,
     onSendReaction: suspend (String, String, String) -> Unit,
@@ -137,24 +183,39 @@ fun ChatDetailScreen(
 ) {
     val context = LocalContext.current
     val clipboard = LocalClipboardManager.current
+    val haptics = LocalHapticFeedback.current
     val scope = rememberCoroutineScope()
+    val listState = rememberLazyListState()
 
     var inputText by remember { mutableStateOf("") }
     var replyTo by remember { mutableStateOf<MessageEntity?>(null) }
+    var editingMsg by remember { mutableStateOf<MessageEntity?>(null) }
+    var selectedMsgIds by remember { mutableStateOf<Set<String>>(emptySet()) }
     var selectedMsgForSheet by remember { mutableStateOf<MessageEntity?>(null) }
+    var capturedHistoryMsg by remember { mutableStateOf<MessageEntity?>(null) }
+    var inspectorMsg by remember { mutableStateOf<MessageEntity?>(null) }
+    var pendingForwardMsgs by remember { mutableStateOf<List<MessageEntity>>(emptyList()) }
+    var pendingDeleteMsgs by remember { mutableStateOf<List<MessageEntity>>(emptyList()) }
     var mediaViewerMsg by remember { mutableStateOf<MessageEntity?>(null) }
+    var showStealthSheet by remember { mutableStateOf(false) }
+    var showEmojiBar by remember { mutableStateOf(false) }
     var showYtCallDialog by remember { mutableStateOf(false) }
     var ytCallQuery by remember { mutableStateOf("") }
     var downloadingIds by remember { mutableStateOf<Set<String>>(emptySet()) }
     var uploadingMedia by remember { mutableStateOf(false) }
     var statusNotice by remember { mutableStateOf<String?>(null) }
 
+    val contactsByJid = remember(contacts) { contacts.associateBy { normalizeJid(it.jid) } }
     val messagesById = remember(messages) { messages.associateBy { it.id } }
     val reversedMessages = remember(messages) { messages.asReversed() }
+    val pendingScheduled = remember(scheduledMessages) { scheduledMessages.filter { it.status == "pending" } }
+    val showScrollDownFab by remember {
+        derivedStateOf { listState.firstVisibleItemIndex > 1 }
+    }
 
     LaunchedEffect(chatJid) {
         onSubscribePresence()
-        if (!ghostConfig.ghostRead) {
+        if (!ghostConfig.ghostRead && !blueTickAfterReply && !chatGhostReadAlways) {
             onMarkReadAuto()
         }
     }
@@ -179,13 +240,28 @@ fun ChatDetailScreen(
         }
     }
 
-    val title = chatRow?.displayName ?: chatJid
+    val title = chatRow?.displayName ?: WaDisplayFormatter.resolveDisplayName("", chatJid)
     val unreadCount = chatRow?.chat?.unreadCount ?: 0
     val subtitle = when {
+        chatRow?.isRecordingAudio == true -> "Recording audio..."
         chatRow?.isTyping == true -> "Typing..."
         chatRow?.isOnline == true -> "Online"
         (chatRow?.lastSeenTs ?: 0L) > 0L -> "Last seen ${formatShortTime(chatRow!!.lastSeenTs)}"
-        else -> chatJid
+        chatJid.endsWith("@g.us") -> "Group conversation"
+        else -> WaDisplayFormatter.formatPhoneDisplay(chatJid)
+    }
+
+    fun resolvePersonName(senderJidRaw: String, fallback: String = title): String {
+        val clean = normalizeJid(senderJidRaw)
+        if (clean.isBlank()) return fallback
+        val ct = contactsByJid[clean]
+        return WaDisplayFormatter.resolveDisplayName(
+            rawName = "",
+            jid = clean,
+            contactFullName = ct?.fullName,
+            contactPushName = ct?.pushName,
+            contactPhone = ct?.phone,
+        )
     }
 
     Scaffold(
@@ -200,85 +276,164 @@ fun ChatDetailScreen(
                         WindowInsets.safeDrawing.only(WindowInsetsSides.Top + WindowInsetsSides.Horizontal)
                     ),
             ) {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .heightIn(min = 60.dp)
-                        .padding(horizontal = 4.dp, vertical = 6.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
-                    IconButton(onClick = onBack, modifier = Modifier.size(48.dp)) {
-                        Icon(
-                            Icons.AutoMirrored.Rounded.ArrowBack,
-                            contentDescription = "Back",
-                            tint = WaColors.TextPrimary,
-                        )
+                if (selectedMsgIds.isNotEmpty()) {
+                    val chosenMsgs = remember(selectedMsgIds, messagesById) {
+                        selectedMsgIds.mapNotNull { messagesById[it] }
                     }
-                    WaAvatar(
-                        name = title,
-                        avatarPath = chatRow?.resolvedAvatar.orEmpty(),
-                        isOnline = chatRow?.isOnline == true,
-                        size = 40.dp,
-                    )
-                    Column(
-                        modifier = Modifier.weight(1f),
-                        verticalArrangement = Arrangement.spacedBy(2.dp),
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(min = 60.dp)
+                            .padding(horizontal = 6.dp, vertical = 6.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween,
                     ) {
-                        Text(
-                            text = title,
-                            style = MaterialTheme.typography.titleMedium,
-                            color = WaColors.TextPrimary,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                        )
-                        Text(
-                            text = subtitle,
-                            style = MaterialTheme.typography.labelMedium,
-                            color = if (chatRow?.isTyping == true || chatRow?.isOnline == true) {
-                                WaColors.Primary
-                            } else {
-                                WaColors.TextSecondary
-                            },
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                        )
-                    }
-
-                    if (!chatJid.endsWith("@g.us")) {
-                        Row(horizontalArrangement = Arrangement.spacedBy(2.dp)) {
-                            IconButton(onClick = onPlaceVoiceCall, modifier = Modifier.size(38.dp)) {
-                                Icon(Icons.Rounded.Call, contentDescription = "Voice call", tint = WaColors.Primary, modifier = Modifier.size(18.dp))
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            IconButton(
+                                onClick = { selectedMsgIds = emptySet() },
+                                modifier = Modifier.size(48.dp),
+                            ) {
+                                Icon(Icons.Rounded.Close, contentDescription = "Clear selection", tint = WaColors.TextPrimary)
                             }
-                            IconButton(onClick = onPlaceVideoCall, modifier = Modifier.size(38.dp)) {
-                                Icon(Icons.Rounded.Videocam, contentDescription = "Video call", tint = WaColors.TextSecondary, modifier = Modifier.size(18.dp))
+                            Text(
+                                text = "${selectedMsgIds.size} selected",
+                                style = MaterialTheme.typography.titleMedium,
+                                color = WaColors.Primary,
+                            )
+                        }
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            IconButton(
+                                onClick = {
+                                    scope.launch {
+                                        val allStarred = chosenMsgs.all { it.isStarred }
+                                        chosenMsgs.forEach { onToggleStar(it.id, !allStarred) }
+                                        selectedMsgIds = emptySet()
+                                    }
+                                },
+                                modifier = Modifier.size(44.dp),
+                            ) {
+                                Icon(Icons.Rounded.Star, contentDescription = "Star selected", tint = WaColors.Primary)
                             }
-                            IconButton(onClick = { showYtCallDialog = true }, modifier = Modifier.size(38.dp)) {
-                                Icon(Icons.Rounded.MusicNote, contentDescription = "YT call stream", tint = WaColors.PrimaryLight, modifier = Modifier.size(18.dp))
+                            IconButton(
+                                onClick = {
+                                    val joined = chosenMsgs.sortedBy { it.ts }
+                                        .joinToString("\n") { it.originalBody.ifBlank { it.body } }
+                                    clipboard.setText(AnnotatedString(joined))
+                                    selectedMsgIds = emptySet()
+                                },
+                                modifier = Modifier.size(44.dp),
+                            ) {
+                                Icon(Icons.Rounded.ContentCopy, contentDescription = "Copy selected", tint = WaColors.TextPrimary)
+                            }
+                            IconButton(
+                                onClick = {
+                                    pendingForwardMsgs = chosenMsgs
+                                },
+                                modifier = Modifier.size(44.dp),
+                            ) {
+                                Icon(Icons.AutoMirrored.Rounded.Forward, contentDescription = "Forward selected", tint = WaColors.TextPrimary)
+                            }
+                            IconButton(
+                                onClick = {
+                                    pendingDeleteMsgs = chosenMsgs
+                                },
+                                modifier = Modifier.size(44.dp),
+                            ) {
+                                Icon(Icons.Rounded.DeleteOutline, contentDescription = "Delete selected", tint = WaColors.Danger)
                             }
                         }
                     }
-
-                    if (ghostConfig.ghostRead && unreadCount > 0) {
-                        OutlinedButton(
-                            onClick = onMarkReadManual,
-                            modifier = Modifier.height(34.dp),
-                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 0.dp),
-                            border = BorderStroke(WaShapes.BorderWidth, WaColors.Primary.copy(alpha = 0.6f)),
-                            shape = RoundedCornerShape(WaShapes.InputRadius),
-                        ) {
+                } else {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(min = 60.dp)
+                            .padding(horizontal = 4.dp, vertical = 6.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        IconButton(onClick = onBack, modifier = Modifier.size(48.dp)) {
                             Icon(
-                                Icons.Rounded.DoneAll,
-                                contentDescription = null,
-                                tint = WaColors.Primary,
-                                modifier = Modifier.size(14.dp),
+                                Icons.AutoMirrored.Rounded.ArrowBack,
+                                contentDescription = "Back",
+                                tint = WaColors.TextPrimary,
                             )
-                            Spacer(Modifier.width(4.dp))
+                        }
+                        WaAvatar(
+                            name = title,
+                            avatarPath = chatRow?.resolvedAvatar.orEmpty(),
+                            isOnline = chatRow?.isOnline == true,
+                            size = 40.dp,
+                        )
+                        Column(
+                            modifier = Modifier.weight(1f),
+                            verticalArrangement = Arrangement.spacedBy(1.dp),
+                        ) {
                             Text(
-                                text = "Read",
-                                fontSize = 12.sp,
-                                color = WaColors.Primary,
+                                text = title,
+                                style = MaterialTheme.typography.titleMedium,
+                                color = WaColors.TextPrimary,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
                             )
+                            Text(
+                                text = subtitle,
+                                style = MaterialTheme.typography.labelMedium,
+                                color = if (chatRow?.isTyping == true || chatRow?.isOnline == true) {
+                                    WaColors.Primary
+                                } else {
+                                    WaColors.TextSecondary
+                                },
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
+
+                        if (!chatJid.endsWith("@g.us")) {
+                            IconButton(onClick = onPlaceVoiceCall, modifier = Modifier.size(40.dp)) {
+                                Icon(Icons.Rounded.Call, contentDescription = "Voice call", tint = WaColors.Primary, modifier = Modifier.size(19.dp))
+                            }
+                            IconButton(onClick = onPlaceVideoCall, modifier = Modifier.size(40.dp)) {
+                                Icon(Icons.Rounded.Videocam, contentDescription = "Video call", tint = WaColors.TextSecondary, modifier = Modifier.size(19.dp))
+                            }
+                            IconButton(onClick = { showYtCallDialog = true }, modifier = Modifier.size(40.dp)) {
+                                Icon(Icons.Rounded.MusicNote, contentDescription = "YT stream", tint = WaColors.PrimaryLight, modifier = Modifier.size(19.dp))
+                            }
+                        }
+
+                        IconButton(onClick = { showStealthSheet = true }, modifier = Modifier.size(42.dp)) {
+                            Icon(
+                                Icons.Rounded.Shield,
+                                contentDescription = "Stealth and Schedule",
+                                tint = if (blueTickAfterReply || chatGhostReadAlways || pendingScheduled.isNotEmpty()) {
+                                    WaColors.Primary
+                                } else {
+                                    WaColors.TextSecondary
+                                },
+                                modifier = Modifier.size(20.dp),
+                            )
+                        }
+
+                        if ((ghostConfig.ghostRead || blueTickAfterReply || chatGhostReadAlways) && unreadCount > 0) {
+                            OutlinedButton(
+                                onClick = onMarkReadManual,
+                                modifier = Modifier.height(34.dp),
+                                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 0.dp),
+                                border = BorderStroke(WaShapes.BorderWidth, WaColors.Primary.copy(alpha = 0.6f)),
+                                shape = RoundedCornerShape(WaShapes.PillRadius),
+                            ) {
+                                Icon(
+                                    Icons.Rounded.DoneAll,
+                                    contentDescription = null,
+                                    tint = WaColors.Primary,
+                                    modifier = Modifier.size(14.dp),
+                                )
+                                Spacer(Modifier.width(4.dp))
+                                Text("Read", fontSize = 12.sp, color = WaColors.Primary)
+                            }
                         }
                     }
                 }
@@ -289,69 +444,135 @@ fun ChatDetailScreen(
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .background(WaColors.BackgroundSecondary)
+                    .background(WaColors.Background)
                     .windowInsetsPadding(
                         WindowInsets.safeDrawing.only(WindowInsetsSides.Bottom + WindowInsetsSides.Horizontal)
                     )
                     .imePadding(),
             ) {
-                HorizontalDivider(color = WaColors.Divider)
-
                 WaAnimatedSection(visible = statusNotice != null) {
                     statusNotice?.let { note ->
-                        Text(
-                            text = note,
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = WaColors.Danger,
-                            modifier = Modifier.padding(horizontal = WaDimens.ScreenHorizontal, vertical = 4.dp),
-                        )
-                    }
-                }
-
-                WaAnimatedSection(visible = replyTo != null) {
-                    replyTo?.let { quoted ->
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .background(WaColors.SurfaceVariant)
-                                .padding(horizontal = WaDimens.ScreenHorizontal, vertical = 8.dp),
-                            verticalAlignment = Alignment.CenterVertically,
+                                .background(WaColors.Surface)
+                                .padding(horizontal = WaDimens.ScreenHorizontal, vertical = 6.dp),
                             horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically,
                         ) {
-                            Row(
+                            Text(
+                                text = note,
+                                style = MaterialTheme.typography.labelMedium,
+                                color = WaColors.PrimaryLight,
                                 modifier = Modifier.weight(1f),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                            ) {
-                                Box(
-                                    modifier = Modifier
-                                        .width(3.dp)
-                                        .height(28.dp)
-                                        .background(WaColors.Primary, RoundedCornerShape(2.dp)),
-                                )
-                                Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                                    val qSender = if (quoted.fromMe) {
-                                        "You"
-                                    } else {
-                                        quoted.senderId.takeUnless { it.isBlank() || it.endsWith("@lid") } ?: title
-                                    }
-                                    Text(
-                                        text = qSender,
-                                        style = MaterialTheme.typography.labelMedium,
-                                        color = WaColors.Primary,
-                                        maxLines = 1,
-                                    )
-                                    Text(
-                                        text = quoted.body,
-                                        style = MaterialTheme.typography.bodyMedium,
-                                        color = WaColors.TextSecondary,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis,
-                                    )
-                                }
+                            )
+                            IconButton(onClick = { statusNotice = null }, modifier = Modifier.size(24.dp)) {
+                                Icon(Icons.Rounded.Close, contentDescription = null, tint = WaColors.TextMuted, modifier = Modifier.size(14.dp))
                             }
-                            IconButton(onClick = { replyTo = null }, modifier = Modifier.size(28.dp)) {
-                                Icon(Icons.Rounded.Close, contentDescription = "Cancel reply", tint = WaColors.TextSecondary, modifier = Modifier.size(16.dp))
+                        }
+                    }
+                }
+
+                WaAnimatedSection(visible = replyTo != null || editingMsg != null) {
+                    val bannerTitle = if (editingMsg != null) {
+                        "Editing message"
+                    } else {
+                        val q = replyTo
+                        if (q?.fromMe == true) "You" else resolvePersonName(q?.senderId.orEmpty(), title)
+                    }
+                    val bannerBody = editingMsg?.body ?: replyTo?.body.orEmpty()
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .background(WaColors.Surface)
+                            .padding(horizontal = WaDimens.ScreenHorizontal, vertical = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                    ) {
+                        Row(
+                            modifier = Modifier.weight(1f),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .width(3.dp)
+                                    .height(28.dp)
+                                    .background(WaColors.Primary, RoundedCornerShape(2.dp)),
+                            )
+                            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                Text(
+                                    text = bannerTitle,
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = WaColors.Primary,
+                                    maxLines = 1,
+                                )
+                                Text(
+                                    text = bannerBody,
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = WaColors.TextSecondary,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                            }
+                        }
+                        IconButton(
+                            onClick = {
+                                if (editingMsg != null) {
+                                    editingMsg = null
+                                    inputText = ""
+                                }
+                                replyTo = null
+                            },
+                            modifier = Modifier.size(32.dp),
+                        ) {
+                            Icon(Icons.Rounded.Close, contentDescription = "Cancel", tint = WaColors.TextSecondary, modifier = Modifier.size(18.dp))
+                        }
+                    }
+                }
+
+                WaAnimatedSection(visible = pendingScheduled.isNotEmpty()) {
+                    Surface(
+                        color = WaColors.SurfaceVariant,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clickable { showStealthSheet = true },
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = WaDimens.ScreenHorizontal, vertical = 6.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            Icon(Icons.Rounded.Schedule, contentDescription = null, tint = WaColors.Primary, modifier = Modifier.size(15.dp))
+                            Text(
+                                text = "${pendingScheduled.size} silent scheduled message${if (pendingScheduled.size == 1) "" else "s"} pending",
+                                style = MaterialTheme.typography.labelMedium,
+                                color = WaColors.PrimaryLight,
+                            )
+                        }
+                    }
+                }
+
+                WaAnimatedSection(visible = showEmojiBar) {
+                    LazyRow(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .background(WaColors.Surface)
+                            .padding(vertical = 8.dp),
+                        contentPadding = PaddingValues(horizontal = 12.dp),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    ) {
+                        items(COMPOSER_QUICK_EMOJIS) { emoji ->
+                            Surface(
+                                color = WaColors.SurfaceElevated,
+                                shape = CircleShape,
+                                modifier = Modifier
+                                    .size(38.dp)
+                                    .clickable { inputText += emoji },
+                            ) {
+                                Box(contentAlignment = Alignment.Center) {
+                                    Text(emoji, fontSize = 18.sp)
+                                }
                             }
                         }
                     }
@@ -361,110 +582,147 @@ fun ChatDetailScreen(
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(horizontal = WaDimens.ScreenHorizontal, vertical = 10.dp),
+                        .padding(horizontal = 12.dp, vertical = 8.dp),
                     verticalAlignment = Alignment.Bottom,
-                    horizontalArrangement = Arrangement.spacedBy(WaDimens.CompactGap),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
                     Surface(
                         color = WaColors.InputBackground,
-                        border = BorderStroke(WaShapes.BorderWidth, WaColors.CardBorder),
-                        shape = RoundedCornerShape(WaShapes.ButtonRadius),
-                        modifier = Modifier.size(WaDimens.ButtonHeight),
-                    ) {
-                        IconButton(
-                            onClick = {
-                                attachmentPicker.launch(arrayOf("image/*", "video/*", "audio/*", "*/*"))
-                            },
-                            enabled = !uploadingMedia,
-                        ) {
-                            if (uploadingMedia) {
-                                CircularProgressIndicator(
-                                    modifier = Modifier.size(18.dp),
-                                    strokeWidth = 2.dp,
-                                    color = WaColors.Primary,
-                                )
-                            } else {
-                                Icon(
-                                    Icons.Rounded.AttachFile,
-                                    contentDescription = "Attach",
-                                    tint = WaColors.TextSecondary,
-                                    modifier = Modifier.size(18.dp),
-                                )
-                            }
-                        }
-                    }
-
-                    Surface(
-                        color = WaColors.InputBackground,
-                        border = BorderStroke(
-                            WaShapes.BorderWidth,
-                            if (composerFocused) WaColors.Primary else WaColors.CardBorder,
-                        ),
-                        shape = RoundedCornerShape(WaShapes.ButtonRadius),
+                        shape = RoundedCornerShape(WaShapes.PillRadius),
                         modifier = Modifier
                             .weight(1f)
-                            .heightIn(min = WaDimens.ButtonHeight, max = 120.dp),
+                            .heightIn(min = WaDimens.ButtonHeight, max = 128.dp),
                     ) {
-                        Box(
+                        Row(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .padding(horizontal = 14.dp, vertical = 11.dp),
-                            contentAlignment = Alignment.CenterStart,
+                                .padding(horizontal = 6.dp, vertical = 4.dp),
+                            verticalAlignment = Alignment.Bottom,
                         ) {
-                            if (inputText.isEmpty()) {
-                                Text(
-                                    text = "Message",
-                                    style = MaterialTheme.typography.bodyLarge,
-                                    color = WaColors.TextMuted,
+                            IconButton(
+                                onClick = { showEmojiBar = !showEmojiBar },
+                                modifier = Modifier.size(40.dp),
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.SentimentSatisfiedAlt,
+                                    contentDescription = "Quick emojis",
+                                    tint = if (showEmojiBar) WaColors.Primary else WaColors.TextSecondary,
+                                    modifier = Modifier.size(21.dp),
                                 )
                             }
-                            BasicTextField(
-                                value = inputText,
-                                onValueChange = { next ->
-                                    val wasBlank = inputText.isBlank()
-                                    inputText = next
-                                    val nowBlank = next.isBlank()
-                                    if (wasBlank != nowBlank) {
-                                        onTypingChanged(!nowBlank)
-                                    }
-                                },
-                                maxLines = 4,
-                                textStyle = MaterialTheme.typography.bodyLarge.copy(color = WaColors.TextPrimary),
-                                cursorBrush = SolidColor(WaColors.Primary),
+
+                            Box(
                                 modifier = Modifier
-                                    .fillMaxWidth()
-                                    .onFocusChanged { composerFocused = it.isFocused },
-                            )
+                                    .weight(1f)
+                                    .padding(vertical = 9.dp, horizontal = 4.dp),
+                                contentAlignment = Alignment.CenterStart,
+                            ) {
+                                if (inputText.isEmpty()) {
+                                    Text(
+                                        text = if (editingMsg != null) "Edit message" else "Message",
+                                        style = MaterialTheme.typography.bodyLarge,
+                                        color = WaColors.TextMuted,
+                                    )
+                                }
+                                BasicTextField(
+                                    value = inputText,
+                                    onValueChange = { next ->
+                                        val wasBlank = inputText.isBlank()
+                                        inputText = next
+                                        val nowBlank = next.isBlank()
+                                        if (editingMsg == null && wasBlank != nowBlank) {
+                                            onTypingChanged(!nowBlank)
+                                        }
+                                    },
+                                    maxLines = 4,
+                                    textStyle = MaterialTheme.typography.bodyLarge.copy(color = WaColors.TextPrimary),
+                                    cursorBrush = SolidColor(WaColors.Primary),
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .onFocusChanged { composerFocused = it.isFocused },
+                                )
+                            }
+
+                            IconButton(
+                                onClick = { showStealthSheet = true },
+                                modifier = Modifier.size(38.dp),
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.Schedule,
+                                    contentDescription = "Schedule message",
+                                    tint = if (pendingScheduled.isNotEmpty()) WaColors.Primary else WaColors.TextSecondary,
+                                    modifier = Modifier.size(19.dp),
+                                )
+                            }
+
+                            IconButton(
+                                onClick = {
+                                    attachmentPicker.launch(arrayOf("image/*", "video/*", "audio/*", "*/*"))
+                                },
+                                enabled = !uploadingMedia,
+                                modifier = Modifier.size(38.dp),
+                            ) {
+                                if (uploadingMedia) {
+                                    CircularProgressIndicator(
+                                        modifier = Modifier.size(18.dp),
+                                        strokeWidth = 2.dp,
+                                        color = WaColors.Primary,
+                                    )
+                                } else {
+                                    Icon(
+                                        imageVector = Icons.Rounded.AttachFile,
+                                        contentDescription = "Attach",
+                                        tint = if (composerFocused) WaColors.Primary else WaColors.TextSecondary,
+                                        modifier = Modifier.size(20.dp),
+                                    )
+                                }
+                            }
                         }
                     }
 
+                    val hasText = inputText.isNotBlank()
                     Surface(
-                        color = if (inputText.isNotBlank()) WaColors.ButtonBackground else WaColors.SurfaceElevated,
-                        border = BorderStroke(
-                            WaShapes.BorderWidth,
-                            if (inputText.isNotBlank()) WaColors.Primary else WaColors.CardBorder,
-                        ),
-                        shape = RoundedCornerShape(WaShapes.ButtonRadius),
+                        color = if (hasText || editingMsg != null) WaColors.ButtonBackground else WaColors.SurfaceElevated,
+                        shape = CircleShape,
                         modifier = Modifier.size(WaDimens.ButtonHeight),
                     ) {
                         IconButton(
                             onClick = {
                                 val text = inputText.trim()
-                                if (text.isNotEmpty()) {
-                                    val qid = replyTo?.id.orEmpty()
-                                    inputText = ""
-                                    replyTo = null
-                                    onTypingChanged(false)
-                                    scope.launch { onSendText(text, qid) }
+                                val targetEdit = editingMsg
+                                when {
+                                    targetEdit != null && text.isNotEmpty() -> {
+                                        inputText = ""
+                                        editingMsg = null
+                                        scope.launch {
+                                            onEditMessage(targetEdit.id, text).onFailure { err ->
+                                                statusNotice = err.message ?: "Edit failed"
+                                            }
+                                        }
+                                    }
+                                    text.isNotEmpty() -> {
+                                        val qid = replyTo?.id.orEmpty()
+                                        inputText = ""
+                                        replyTo = null
+                                        showEmojiBar = false
+                                        onTypingChanged(false)
+                                        scope.launch { onSendText(text, qid) }
+                                    }
+                                    else -> {
+                                        statusNotice = "Hold-to-record Voice Notes arrives in Step 4 — tap 📎 to attach audio now."
+                                    }
                                 }
                             },
-                            enabled = inputText.isNotBlank(),
                         ) {
                             Icon(
-                                Icons.AutoMirrored.Rounded.Send,
-                                contentDescription = "Send",
-                                tint = if (inputText.isNotBlank()) WaColors.ButtonText else WaColors.TextMuted,
-                                modifier = Modifier.size(18.dp),
+                                imageVector = when {
+                                    editingMsg != null -> Icons.Rounded.Check
+                                    hasText -> Icons.AutoMirrored.Rounded.Send
+                                    else -> Icons.Rounded.Mic
+                                },
+                                contentDescription = if (editingMsg != null) "Save edit" else if (hasText) "Send" else "Voice note",
+                                tint = if (hasText || editingMsg != null) WaColors.ButtonText else WaColors.Primary,
+                                modifier = Modifier.size(20.dp),
                             )
                         }
                     }
@@ -472,114 +730,296 @@ fun ChatDetailScreen(
             }
         },
     ) { innerPadding ->
-        LazyColumn(
+        Box(
             modifier = Modifier
                 .fillMaxSize()
                 .padding(innerPadding),
-            reverseLayout = true,
-            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 12.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
-            items(
-                items = reversedMessages,
-                key = { it.id },
-            ) { msg ->
-                val quotedMsg = msg.quotedId.takeIf { it.isNotBlank() }?.let { messagesById[it] }
-                MessageBubbleRow(
-                    msg = msg,
-                    quotedMsg = quotedMsg,
-                    peerDisplayName = title,
-                    isDownloading = msg.id in downloadingIds,
-                    onSwipeReply = { replyTo = msg },
-                    onLongPress = { selectedMsgForSheet = msg },
-                    onDownloadClick = {
-                        scope.launch {
-                            downloadingIds = downloadingIds + msg.id
-                            onDownloadMedia(msg.id)
-                            downloadingIds = downloadingIds - msg.id
+            LazyColumn(
+                state = listState,
+                modifier = Modifier.fillMaxSize(),
+                reverseLayout = true,
+                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 12.dp),
+                verticalArrangement = Arrangement.spacedBy(4.dp),
+            ) {
+                itemsIndexed(
+                    items = reversedMessages,
+                    key = { _, it -> it.id },
+                ) { index, msg ->
+                    val prevVisual = reversedMessages.getOrNull(index + 1)
+                    val sameSenderAsAbove = prevVisual != null &&
+                        prevVisual.fromMe == msg.fromMe &&
+                        normalizeJid(prevVisual.senderId) == normalizeJid(msg.senderId)
+                    val isDayBoundaryTop = prevVisual == null ||
+                        dayBucketKey(prevVisual.ts) != dayBucketKey(msg.ts)
+
+                    val quotedMsg = msg.quotedId.takeIf { it.isNotBlank() }?.let { messagesById[it] }
+                    val quotedAuthor = when {
+                        quotedMsg == null -> ""
+                        quotedMsg.fromMe -> "You"
+                        else -> resolvePersonName(quotedMsg.senderId, title)
+                    }
+                    val senderHeader = if (!msg.fromMe && msg.chatId.endsWith("@g.us") && !sameSenderAsAbove) {
+                        resolvePersonName(msg.senderId, "Member")
+                    } else {
+                        null
+                    }
+                    val isSelected = msg.id in selectedMsgIds
+                    val inMultiSelect = selectedMsgIds.isNotEmpty()
+
+                    Column(modifier = Modifier.fillMaxWidth()) {
+                        if (isDayBoundaryTop && msg.ts > 0L) {
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(vertical = 8.dp),
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                Surface(
+                                    color = WaColors.Surface,
+                                    shape = RoundedCornerShape(WaShapes.PillRadius),
+                                ) {
+                                    Text(
+                                        text = formatDateDividerLabel(msg.ts),
+                                        style = MaterialTheme.typography.labelMedium,
+                                        color = WaColors.TextSecondary,
+                                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp),
+                                    )
+                                }
+                            }
+                        } else if (!sameSenderAsAbove) {
+                            Spacer(Modifier.height(6.dp))
                         }
-                    },
-                    onOpenMedia = { mediaViewerMsg = msg },
-                )
+
+                        MessageBubbleRow(
+                            msg = msg,
+                            senderHeader = senderHeader,
+                            quotedMsg = quotedMsg,
+                            quotedAuthor = quotedAuthor,
+                            isFirstInGroup = !sameSenderAsAbove || isDayBoundaryTop,
+                            isSelected = isSelected,
+                            isDownloading = msg.id in downloadingIds,
+                            onSwipeReply = {
+                                haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                                editingMsg = null
+                                replyTo = msg
+                            },
+                            onTap = {
+                                when {
+                                    inMultiSelect -> {
+                                        selectedMsgIds = if (isSelected) selectedMsgIds - msg.id else selectedMsgIds + msg.id
+                                    }
+                                    msg.mediaPath.isNotBlank() && File(msg.mediaPath).exists() -> {
+                                        mediaViewerMsg = msg
+                                    }
+                                }
+                            },
+                            onLongPress = {
+                                haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                                if (inMultiSelect) {
+                                    selectedMsgIds = if (isSelected) selectedMsgIds - msg.id else selectedMsgIds + msg.id
+                                } else {
+                                    selectedMsgForSheet = msg
+                                }
+                            },
+                            onOpenCaptureSheet = { capturedHistoryMsg = msg },
+                            onDownloadClick = {
+                                scope.launch {
+                                    downloadingIds = downloadingIds + msg.id
+                                    onDownloadMedia(msg.id)
+                                    downloadingIds = downloadingIds - msg.id
+                                }
+                            },
+                            onOpenMedia = { mediaViewerMsg = msg },
+                        )
+                    }
+                }
+            }
+
+            AnimatedVisibility(
+                visible = showScrollDownFab,
+                enter = scaleIn() + fadeIn(),
+                exit = scaleOut() + fadeOut(),
+                modifier = Modifier
+                    .align(Alignment.BottomEnd)
+                    .padding(end = 14.dp, bottom = 14.dp),
+            ) {
+                Box(contentAlignment = Alignment.TopEnd) {
+                    Surface(
+                        color = WaColors.SurfaceElevated,
+                        shape = CircleShape,
+                        tonalElevation = 4.dp,
+                        modifier = Modifier
+                            .size(44.dp)
+                            .clickable {
+                                scope.launch { listState.animateScrollToItem(0) }
+                            },
+                    ) {
+                        Box(contentAlignment = Alignment.Center) {
+                            Icon(
+                                imageVector = Icons.Rounded.KeyboardArrowDown,
+                                contentDescription = "Scroll to bottom",
+                                tint = WaColors.TextPrimary,
+                            )
+                        }
+                    }
+                    if (unreadCount > 0) {
+                        Surface(
+                            color = WaColors.Primary,
+                            shape = CircleShape,
+                            modifier = Modifier.padding(top = 0.dp, end = 0.dp),
+                        ) {
+                            Text(
+                                text = if (unreadCount > 99) "99+" else unreadCount.toString(),
+                                fontSize = 10.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = WaColors.ButtonText,
+                                modifier = Modifier.padding(horizontal = 5.dp, vertical = 1.dp),
+                            )
+                        }
+                    }
+                }
             }
         }
     }
 
     selectedMsgForSheet?.let { msg ->
-        ModalBottomSheet(
-            onDismissRequest = { selectedMsgForSheet = null },
-            containerColor = WaColors.Surface,
-            contentColor = WaColors.TextPrimary,
-        ) {
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 16.dp, vertical = 8.dp),
-                verticalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceEvenly,
-                ) {
-                    QUICK_REACTIONS.forEach { emoji ->
-                        Surface(
-                            color = WaColors.SurfaceVariant,
-                            shape = CircleShape,
-                            border = BorderStroke(1.dp, WaColors.CardBorder),
-                            modifier = Modifier
-                                .size(44.dp)
-                                .clickable {
-                                    scope.launch {
-                                        onSendReaction(msg.id, msg.senderId.ifBlank { chatJid }, emoji)
-                                    }
-                                    selectedMsgForSheet = null
-                                },
-                        ) {
-                            Box(contentAlignment = Alignment.Center) {
-                                Text(text = emoji, fontSize = 20.sp)
-                            }
-                        }
-                    }
-                }
+        MessageActionsSheet(
+            msg = msg,
+            onDismiss = { selectedMsgForSheet = null },
+            onReact = { emoji ->
+                scope.launch { onSendReaction(msg.id, msg.senderId.ifBlank { chatJid }, emoji) }
+                selectedMsgForSheet = null
+            },
+            onReply = {
+                editingMsg = null
+                replyTo = msg
+                selectedMsgForSheet = null
+            },
+            onCopy = {
+                clipboard.setText(AnnotatedString(msg.originalBody.ifBlank { msg.body }))
+                selectedMsgForSheet = null
+            },
+            onToggleStar = {
+                scope.launch { onToggleStar(msg.id, !msg.isStarred) }
+                selectedMsgForSheet = null
+            },
+            onForward = {
+                pendingForwardMsgs = listOf(msg)
+                selectedMsgForSheet = null
+            },
+            onEnterMultiSelect = {
+                selectedMsgIds = setOf(msg.id)
+                selectedMsgForSheet = null
+            },
+            onEdit = {
+                replyTo = null
+                editingMsg = msg
+                inputText = msg.body
+                selectedMsgForSheet = null
+            },
+            onInspectProtocol = {
+                inspectorMsg = msg
+                selectedMsgForSheet = null
+            },
+            onRequestDelete = {
+                pendingDeleteMsgs = listOf(msg)
+                selectedMsgForSheet = null
+            },
+        )
+    }
 
-                HorizontalDivider(color = WaColors.Divider)
+    capturedHistoryMsg?.let { msg ->
+        CapturedHistorySheet(
+            msg = msg,
+            onDismiss = { capturedHistoryMsg = null },
+            onCopyText = { text ->
+                clipboard.setText(AnnotatedString(text))
+                capturedHistoryMsg = null
+            },
+            onOpenSavedMedia = {
+                mediaViewerMsg = msg
+                capturedHistoryMsg = null
+            },
+        )
+    }
 
-                TextButton(
-                    onClick = {
-                        replyTo = msg
-                        selectedMsgForSheet = null
-                    },
-                    modifier = Modifier.fillMaxWidth(),
-                ) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(12.dp),
-                    ) {
-                        Icon(Icons.AutoMirrored.Rounded.Reply, contentDescription = null, tint = WaColors.TextSecondary, modifier = Modifier.size(18.dp))
-                        Text("Reply", color = WaColors.TextPrimary)
-                    }
-                }
+    inspectorMsg?.let { msg ->
+        ProtocolInspectorSheet(
+            msg = msg,
+            senderDisplayName = if (msg.fromMe) "You" else resolvePersonName(msg.senderId, title),
+            onCopyId = { id ->
+                clipboard.setText(AnnotatedString(id))
+            },
+            onDismiss = { inspectorMsg = null },
+        )
+    }
 
-                TextButton(
-                    onClick = {
-                        clipboard.setText(AnnotatedString(msg.originalBody.ifBlank { msg.body }))
-                        selectedMsgForSheet = null
-                    },
-                    modifier = Modifier.fillMaxWidth(),
-                ) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(12.dp),
-                    ) {
-                        Icon(Icons.Rounded.ContentCopy, contentDescription = null, tint = WaColors.TextSecondary, modifier = Modifier.size(18.dp))
-                        Text("Copy text", color = WaColors.TextPrimary)
-                    }
+    if (pendingForwardMsgs.isNotEmpty()) {
+        ForwardPickerSheet(
+            allChats = allChats,
+            contacts = contacts,
+            messageCount = pendingForwardMsgs.size,
+            onDismiss = { pendingForwardMsgs = emptyList() },
+            onConfirmForward = { targets, hideTag ->
+                val msgs = pendingForwardMsgs
+                pendingForwardMsgs = emptyList()
+                selectedMsgIds = emptySet()
+                scope.launch {
+                    onForwardMessages(targets, msgs, hideTag)
+                        .onSuccess { count -> statusNotice = "Forwarded $count item(s)" }
+                        .onFailure { err -> statusNotice = err.message ?: "Forward failed" }
                 }
-                Spacer(Modifier.height(16.dp))
-            }
-        }
+            },
+        )
+    }
+
+    if (pendingDeleteMsgs.isNotEmpty()) {
+        val list = pendingDeleteMsgs
+        val canRevoke = list.size == 1 && list.first().fromMe && !list.first().isDeleted
+        DeleteMessagesDialog(
+            canDeleteForEveryone = canRevoke,
+            count = list.size,
+            onDismiss = { pendingDeleteMsgs = emptyList() },
+            onDeleteForMe = {
+                pendingDeleteMsgs = emptyList()
+                selectedMsgIds = emptySet()
+                scope.launch { onDeleteForMe(list.map { it.id }) }
+            },
+            onDeleteForEveryone = {
+                val target = list.first()
+                pendingDeleteMsgs = emptyList()
+                selectedMsgIds = emptySet()
+                scope.launch {
+                    onDeleteForEveryone(target.id, target.senderId.ifBlank { chatJid })
+                        .onFailure { err -> statusNotice = err.message ?: "Revoke failed" }
+                }
+            },
+        )
+    }
+
+    if (showStealthSheet) {
+        ChatStealthAndScheduleSheet(
+            initialDraft = if (editingMsg == null) inputText.trim() else "",
+            blueTickAfterReply = blueTickAfterReply,
+            chatGhostReadAlways = chatGhostReadAlways,
+            scheduledItems = scheduledMessages,
+            onToggleBlueTickAfterReply = onToggleBlueTickAfterReply,
+            onToggleChatGhostAlways = onToggleChatGhostAlways,
+            onScheduleSend = { body, sendAtSec ->
+                val qid = replyTo?.id.orEmpty()
+                if (body == inputText.trim()) inputText = ""
+                replyTo = null
+                scope.launch {
+                    onScheduleMessage(body, qid, sendAtSec)
+                    statusNotice = "Scheduled silently"
+                }
+            },
+            onCancelScheduled = { id ->
+                scope.launch { onCancelSchedule(id) }
+            },
+            onDismiss = { showStealthSheet = false },
+        )
     }
 
     mediaViewerMsg?.let { msg ->
@@ -640,117 +1080,243 @@ fun ChatDetailScreen(
 @Composable
 private fun MessageBubbleRow(
     msg: MessageEntity,
+    senderHeader: String?,
     quotedMsg: MessageEntity?,
-    peerDisplayName: String,
+    quotedAuthor: String,
+    isFirstInGroup: Boolean,
+    isSelected: Boolean,
     isDownloading: Boolean,
     onSwipeReply: () -> Unit,
+    onTap: () -> Unit,
     onLongPress: () -> Unit,
+    onOpenCaptureSheet: () -> Unit,
     onDownloadClick: () -> Unit,
     onOpenMedia: () -> Unit,
 ) {
+    val dragHaptics = LocalHapticFeedback.current
     var dragOffset by remember { mutableFloatStateOf(0f) }
+    var triggeredSwipeHaptic by remember { mutableStateOf(false) }
     val smoothOffset by animateFloatAsState(
         targetValue = dragOffset,
         animationSpec = spring(stiffness = 600f),
         label = "swipeReplyOffset",
     )
     val reactions = remember(msg.reactionsJson) { parseReactions(msg.reactionsJson) }
+    val bubbleShape = remember(msg.fromMe, isFirstInGroup) {
+        when {
+            msg.fromMe && isFirstInGroup -> RoundedCornerShape(topStart = 16.dp, topEnd = 4.dp, bottomEnd = 16.dp, bottomStart = 16.dp)
+            !msg.fromMe && isFirstInGroup -> RoundedCornerShape(topStart = 4.dp, topEnd = 16.dp, bottomEnd = 16.dp, bottomStart = 16.dp)
+            else -> RoundedCornerShape(16.dp)
+        }
+    }
+
+    val uriHandler = LocalUriHandler.current
+    val firstUrl = remember(msg.body, msg.originalBody) {
+        val raw = if (msg.isDeleted && msg.originalBody.isNotBlank()) msg.originalBody else msg.body
+        WaMarkdown.extractFirstUrl(raw)
+    }
+    var linkPreview by remember(firstUrl) { mutableStateOf<LinkPreviewData?>(null) }
+    LaunchedEffect(firstUrl) {
+        linkPreview = firstUrl?.let { LinkPreviewFetcher.fetchPreview(it) }
+    }
 
     Box(
         modifier = Modifier
             .fillMaxWidth()
+            .background(if (isSelected) WaColors.Primary.copy(alpha = 0.16f) else Color.Transparent)
             .pointerInput(msg.id) {
                 detectHorizontalDragGestures(
+                    onDragStart = { triggeredSwipeHaptic = false },
                     onDragEnd = {
-                        if (dragOffset > 90f) {
+                        if (dragOffset > 80f) {
                             onSwipeReply()
                         }
                         dragOffset = 0f
+                        triggeredSwipeHaptic = false
                     },
-                    onDragCancel = { dragOffset = 0f },
+                    onDragCancel = {
+                        dragOffset = 0f
+                        triggeredSwipeHaptic = false
+                    },
                     onHorizontalDrag = { _, delta ->
-                        dragOffset = (dragOffset + delta).coerceIn(0f, 130f)
+                        dragOffset = (dragOffset + delta).coerceIn(0f, 124f)
+                        if (dragOffset > 80f && !triggeredSwipeHaptic) {
+                            triggeredSwipeHaptic = true
+                            dragHaptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                        }
                     },
                 )
             },
         contentAlignment = if (msg.fromMe) Alignment.CenterEnd else Alignment.CenterStart,
     ) {
+        if (smoothOffset > 16f) {
+            Surface(
+                color = WaColors.SurfaceElevated,
+                shape = CircleShape,
+                modifier = Modifier
+                    .align(Alignment.CenterStart)
+                    .padding(start = 6.dp)
+                    .size(30.dp),
+            ) {
+                Box(contentAlignment = Alignment.Center) {
+                    Icon(
+                        imageVector = Icons.AutoMirrored.Rounded.Reply,
+                        contentDescription = null,
+                        tint = if (smoothOffset > 80f) WaColors.Primary else WaColors.TextSecondary,
+                        modifier = Modifier.size(16.dp),
+                    )
+                }
+            }
+        }
+
         Column(
             modifier = Modifier
                 .offset { IntOffset(smoothOffset.roundToInt(), 0) }
-                .widthIn(max = 310.dp),
+                .widthIn(max = 312.dp),
             horizontalAlignment = if (msg.fromMe) Alignment.End else Alignment.Start,
         ) {
             Surface(
-                color = if (msg.fromMe) WaColors.SurfaceElevated else WaColors.CardBackground,
-                border = BorderStroke(
-                    WaShapes.BorderWidth,
-                    if (msg.isDeleted) WaColors.Danger.copy(alpha = 0.45f)
-                    else if (msg.fromMe) WaColors.InputBorder
-                    else WaColors.CardBorder,
-                ),
-                shape = RoundedCornerShape(WaShapes.CardRadius),
+                color = if (msg.fromMe) WaColors.OutgoingBubble else WaColors.IncomingBubble,
+                shape = bubbleShape,
                 modifier = Modifier.combinedClickable(
-                    onClick = {
-                        if (msg.mediaPath.isNotBlank() && File(msg.mediaPath).exists()) {
-                            onOpenMedia()
-                        }
-                    },
+                    onClick = onTap,
                     onLongClick = onLongPress,
                 ),
             ) {
                 Column(
                     modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
-                    verticalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalArrangement = Arrangement.spacedBy(5.dp),
                 ) {
-                    if (!msg.fromMe && msg.senderId.isNotBlank() && msg.chatId.endsWith("@g.us")) {
+                    if (senderHeader != null) {
                         Text(
-                            text = msg.senderId.substringBefore('@'),
+                            text = senderHeader,
                             style = MaterialTheme.typography.labelMedium,
                             color = WaColors.Primary,
                         )
                     }
 
+                    if (msg.isForwarded) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(4.dp),
+                        ) {
+                            Icon(
+                                imageVector = Icons.AutoMirrored.Rounded.Forward,
+                                contentDescription = null,
+                                tint = WaColors.TextMuted,
+                                modifier = Modifier.size(13.dp),
+                            )
+                            Text(
+                                text = "Forwarded",
+                                style = MaterialTheme.typography.labelSmall.copy(fontStyle = FontStyle.Italic),
+                                color = WaColors.TextMuted,
+                            )
+                        }
+                    }
+
                     if (msg.isDeleted || msg.isEdited || msg.isViewOnce) {
-                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Row(
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            modifier = Modifier.clickable(onClick = onOpenCaptureSheet),
+                        ) {
                             if (msg.isDeleted) {
-                                StatusTag("Deleted", WaColors.Danger)
+                                StatusPill("Deleted", WaColors.Danger)
                             }
                             if (msg.isEdited) {
-                                StatusTag("Edited", WaColors.Warning)
+                                StatusPill("Edited", WaColors.Warning)
                             }
                             if (msg.isViewOnce) {
-                                StatusTag("View-once", WaColors.Primary)
+                                StatusPill("Saved View-Once", WaColors.Primary)
                             }
                         }
                     }
 
                     if (quotedMsg != null) {
                         Surface(
-                            color = WaColors.BackgroundSecondary,
-                            shape = RoundedCornerShape(8.dp),
-                            border = BorderStroke(1.dp, WaColors.Divider),
+                            color = Color.Black.copy(alpha = 0.28f),
+                            shape = RoundedCornerShape(10.dp),
                         ) {
-                            Column(modifier = Modifier.padding(horizontal = 8.dp, vertical = 6.dp)) {
-                                val quotedSenderLabel = if (quotedMsg.fromMe) {
-                                    "You"
-                                } else {
-                                    quotedMsg.senderId.takeUnless { it.isBlank() || it.endsWith("@lid") } ?: peerDisplayName
+                            Row(modifier = Modifier.padding(end = 10.dp)) {
+                                Box(
+                                    modifier = Modifier
+                                        .width(3.dp)
+                                        .height(40.dp)
+                                        .background(WaColors.Primary),
+                                )
+                                Column(
+                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+                                ) {
+                                    Text(
+                                        text = quotedAuthor,
+                                        style = MaterialTheme.typography.labelMedium,
+                                        color = WaColors.Primary,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                    Text(
+                                        text = quotedMsg.body,
+                                        style = MaterialTheme.typography.bodyMedium,
+                                        color = WaColors.TextSecondary,
+                                        maxLines = 2,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
                                 }
-                                Text(
-                                    text = quotedSenderLabel,
-                                    style = MaterialTheme.typography.labelMedium,
-                                    color = WaColors.Primary,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis,
-                                )
-                                Text(
-                                    text = quotedMsg.body,
-                                    style = MaterialTheme.typography.bodyMedium,
-                                    color = WaColors.TextSecondary,
-                                    maxLines = 2,
-                                    overflow = TextOverflow.Ellipsis,
-                                )
+                            }
+                        }
+                    }
+
+                    linkPreview?.let { preview ->
+                        Surface(
+                            color = Color.Black.copy(alpha = 0.28f),
+                            shape = RoundedCornerShape(10.dp),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clickable { runCatching { uriHandler.openUri(preview.url) } },
+                        ) {
+                            Column {
+                                if (preview.imageUrl.isNotBlank()) {
+                                    AsyncImage(
+                                        model = preview.imageUrl,
+                                        contentDescription = preview.title,
+                                        contentScale = ContentScale.Crop,
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .height(110.dp),
+                                    )
+                                }
+                                Column(
+                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 7.dp),
+                                    verticalArrangement = Arrangement.spacedBy(2.dp),
+                                ) {
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(4.dp),
+                                    ) {
+                                        Icon(Icons.Rounded.Link, contentDescription = null, tint = WaColors.Info, modifier = Modifier.size(13.dp))
+                                        Text(
+                                            text = preview.domain,
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = WaColors.Info,
+                                            maxLines = 1,
+                                        )
+                                    }
+                                    Text(
+                                        text = preview.title,
+                                        style = MaterialTheme.typography.labelLarge,
+                                        color = WaColors.TextPrimary,
+                                        maxLines = 2,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                    if (preview.description.isNotBlank()) {
+                                        Text(
+                                            text = preview.description,
+                                            style = MaterialTheme.typography.labelMedium,
+                                            color = WaColors.TextSecondary,
+                                            maxLines = 2,
+                                            overflow = TextOverflow.Ellipsis,
+                                        )
+                                    }
+                                }
                             }
                         }
                     }
@@ -770,42 +1336,34 @@ private fun MessageBubbleRow(
                         msg.body
                     }
                     if (displayText.isNotBlank()) {
+                        val richText = remember(displayText) { WaMarkdown.formatRich(displayText) }
                         Text(
-                            text = displayText,
+                            text = richText,
                             style = MaterialTheme.typography.bodyLarge,
                             color = WaColors.TextPrimary,
-                        )
-                    }
-
-                    if (msg.isEdited && msg.originalBody.isNotBlank() && msg.originalBody != msg.body) {
-                        Text(
-                            text = "Original: ${msg.originalBody}",
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = WaColors.TextMuted,
                         )
                     }
 
                     Row(
                         modifier = Modifier.align(Alignment.End),
                         verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        horizontalArrangement = Arrangement.spacedBy(4.dp),
                     ) {
+                        if (msg.isStarred) {
+                            Icon(
+                                imageVector = Icons.Rounded.Star,
+                                contentDescription = "Starred",
+                                tint = WaColors.Primary,
+                                modifier = Modifier.size(12.dp),
+                            )
+                        }
                         Text(
                             text = formatMessageTime(msg.ts),
-                            style = MaterialTheme.typography.labelMedium,
+                            style = MaterialTheme.typography.labelSmall,
                             color = WaColors.TextMuted,
                         )
                         if (msg.fromMe) {
-                            val receiptColor = when (msg.receiptStatus) {
-                                "read", "played" -> WaColors.Primary
-                                "failed" -> WaColors.Danger
-                                else -> WaColors.TextMuted
-                            }
-                            Text(
-                                text = msg.receiptStatus,
-                                style = MaterialTheme.typography.labelMedium,
-                                color = receiptColor,
-                            )
+                            MessageReceiptIcon(status = msg.receiptStatus)
                         }
                     }
                 }
@@ -813,10 +1371,11 @@ private fun MessageBubbleRow(
 
             if (reactions.isNotEmpty()) {
                 Surface(
-                    color = WaColors.Surface,
+                    color = WaColors.SurfaceElevated,
                     shape = CircleShape,
-                    border = BorderStroke(1.dp, WaColors.CardBorder),
-                    modifier = Modifier.padding(top = 2.dp),
+                    modifier = Modifier
+                        .padding(top = 2.dp)
+                        .clickable(onClick = onLongPress),
                 ) {
                     Text(
                         text = reactions.entries.joinToString(" ") { (emoji, count) ->
@@ -829,6 +1388,63 @@ private fun MessageBubbleRow(
                 }
             }
         }
+    }
+}
+
+@Composable
+private fun MessageReceiptIcon(status: String) {
+    when (status) {
+        "pending" -> Icon(
+            imageVector = Icons.Rounded.Schedule,
+            contentDescription = "Pending",
+            tint = WaColors.TextMuted,
+            modifier = Modifier.size(13.dp),
+        )
+        "failed" -> Icon(
+            imageVector = Icons.Rounded.ErrorOutline,
+            contentDescription = "Failed",
+            tint = WaColors.Danger,
+            modifier = Modifier.size(13.dp),
+        )
+        "sent" -> Icon(
+            imageVector = Icons.Rounded.Done,
+            contentDescription = "Sent",
+            tint = WaColors.TextMuted,
+            modifier = Modifier.size(14.dp),
+        )
+        "delivered" -> Icon(
+            imageVector = Icons.Rounded.DoneAll,
+            contentDescription = "Delivered",
+            tint = WaColors.TextSecondary,
+            modifier = Modifier.size(14.dp),
+        )
+        "read", "played" -> Icon(
+            imageVector = Icons.Rounded.DoneAll,
+            contentDescription = "Read",
+            tint = WaColors.Primary,
+            modifier = Modifier.size(14.dp),
+        )
+        else -> Icon(
+            imageVector = Icons.Rounded.Done,
+            contentDescription = status,
+            tint = WaColors.TextMuted,
+            modifier = Modifier.size(14.dp),
+        )
+    }
+}
+
+@Composable
+private fun StatusPill(text: String, color: Color) {
+    Surface(
+        color = color.copy(alpha = 0.16f),
+        shape = RoundedCornerShape(WaShapes.PillRadius),
+    ) {
+        Text(
+            text = text,
+            style = MaterialTheme.typography.labelSmall,
+            color = color,
+            modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp),
+        )
     }
 }
 
@@ -856,9 +1472,8 @@ private fun MediaAttachmentBlock(
 
         (msg.msgType == "video" || msg.msgType == "audio") && hasLocalFile -> {
             Surface(
-                color = WaColors.BackgroundSecondary,
+                color = Color.Black.copy(alpha = 0.28f),
                 shape = RoundedCornerShape(WaShapes.InputRadius),
-                border = BorderStroke(1.dp, WaColors.Divider),
                 modifier = Modifier
                     .fillMaxWidth()
                     .clickable(onClick = onOpenMedia),
@@ -880,9 +1495,8 @@ private fun MediaAttachmentBlock(
 
         msg.msgType == "document" && hasLocalFile -> {
             Surface(
-                color = WaColors.BackgroundSecondary,
+                color = Color.Black.copy(alpha = 0.28f),
                 shape = RoundedCornerShape(WaShapes.InputRadius),
-                border = BorderStroke(1.dp, WaColors.Divider),
             ) {
                 Row(
                     modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
@@ -905,7 +1519,7 @@ private fun MediaAttachmentBlock(
             OutlinedButton(
                 onClick = onDownloadClick,
                 enabled = !isDownloading,
-                border = BorderStroke(1.dp, WaColors.CardBorder),
+                border = BorderStroke(1.dp, WaColors.Primary.copy(alpha = 0.45f)),
                 shape = RoundedCornerShape(WaShapes.InputRadius),
             ) {
                 if (isDownloading) {
@@ -934,7 +1548,6 @@ private fun MediaViewerDialog(
         Surface(
             color = WaColors.Surface,
             shape = RoundedCornerShape(WaShapes.CardRadius),
-            border = BorderStroke(1.dp, WaColors.CardBorder),
             modifier = Modifier.fillMaxWidth(),
         ) {
             Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -1000,25 +1613,16 @@ private fun MediaViewerDialog(
     }
 }
 
-@Composable
-private fun StatusTag(text: String, color: androidx.compose.ui.graphics.Color) {
-    Text(
-        text = text,
-        style = MaterialTheme.typography.labelMedium,
-        color = color,
-    )
-}
-
 private fun parseReactions(reactionsJson: String): Map<String, Int> {
     if (reactionsJson.isBlank() || reactionsJson == "{}") return emptyMap()
     return runCatching {
         val obj = JSONObject(reactionsJson)
-        val counts = LinkedHashMap<String, Int>()
+        val counts = linkedMapOf<String, Int>()
         val keys = obj.keys()
         while (keys.hasNext()) {
             val k = keys.next()
-            val emoji = obj.optString(k, "")
-            if (emoji.isNotBlank()) {
+            val emoji = obj.optString(k, "").trim()
+            if (emoji.isNotEmpty()) {
                 counts[emoji] = (counts[emoji] ?: 0) + 1
             }
         }
@@ -1027,11 +1631,13 @@ private fun parseReactions(reactionsJson: String): Map<String, Int> {
 }
 
 private fun resolveFileName(context: android.content.Context, uri: Uri): String {
-    context.contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { c ->
-        if (c.moveToFirst()) {
-            val idx = c.getColumnIndex(OpenableColumns.DISPLAY_NAME)
-            if (idx >= 0) return c.getString(idx).orEmpty()
+    val cursor = context.contentResolver.query(uri, null, null, null, null)
+    cursor?.use {
+        val idx = it.getColumnIndex(OpenableColumns.DISPLAY_NAME)
+        if (idx >= 0 && it.moveToFirst()) {
+            val name = it.getString(idx)
+            if (!name.isNullOrBlank()) return name
         }
     }
-    return uri.lastPathSegment ?: "attachment"
+    return uri.lastPathSegment?.substringAfterLast('/') ?: "attachment"
 }

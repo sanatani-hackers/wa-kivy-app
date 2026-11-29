@@ -213,15 +213,49 @@ class MainActivity : ComponentActivity() {
                                 val jid = targetKey.removePrefix("chat:")
                                 val chatRow by repo.observeChat(jid).collectAsStateWithLifecycle(initialValue = null)
                                 val messages by repo.observeMessages(jid).collectAsStateWithLifecycle(initialValue = emptyList())
+                                val scheduledMsgs by repo.observeScheduledMessages(jid).collectAsStateWithLifecycle(initialValue = emptyList())
+                                val combinedChats = remember(activeChats, archivedChats) { activeChats + archivedChats }
 
                                 ChatDetailScreen(
                                     chatJid = jid,
                                     chatRow = chatRow,
                                     messages = messages,
+                                    allChats = combinedChats,
+                                    contacts = contacts,
+                                    scheduledMessages = scheduledMsgs,
                                     ghostConfig = state.ghostConfig,
+                                    blueTickAfterReply = jid in powerState.blueTickAfterReplyJids,
+                                    chatGhostReadAlways = jid in powerState.chatGhostReadAlwaysJids,
                                     onBack = { activeChatJid = null },
                                     onSendText = { text, quotedId ->
                                         repo.sendTextMessage(jid, text, quotedId)
+                                    },
+                                    onEditMessage = { msgId, newText ->
+                                        repo.editOutgoingMessage(jid, msgId, newText)
+                                    },
+                                    onDeleteForMe = { ids ->
+                                        repo.deleteMessagesForMe(ids)
+                                    },
+                                    onDeleteForEveryone = { msgId, senderJid ->
+                                        repo.revokeMessageForEveryone(jid, senderJid, msgId)
+                                    },
+                                    onForwardMessages = { targets, msgs, hideTag ->
+                                        repo.forwardMessages(targets, msgs, hideTag)
+                                    },
+                                    onToggleStar = { msgId, starred ->
+                                        repo.toggleStarMessage(msgId, starred)
+                                    },
+                                    onScheduleMessage = { body, quotedId, sendAtSec ->
+                                        repo.scheduleSilentMessage(jid, body, quotedId, sendAtSec)
+                                    },
+                                    onCancelSchedule = { schedId ->
+                                        repo.cancelScheduledMessage(schedId)
+                                    },
+                                    onToggleBlueTickAfterReply = { enabled ->
+                                        WaClientManager.setBlueTickAfterReply(jid, enabled)
+                                    },
+                                    onToggleChatGhostAlways = { enabled ->
+                                        WaClientManager.setChatGhostReadAlways(jid, enabled)
                                     },
                                     onSendMedia = { uri, mime, name, caption ->
                                         repo.sendMediaAttachment(jid, uri, mime, name, caption)

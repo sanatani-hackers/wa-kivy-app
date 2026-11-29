@@ -277,9 +277,16 @@ class WaRepository(
     suspend fun markChatRead(chatJidRaw: String, force: Boolean = false) {
         val chatJid = normalizeJid(chatJidRaw)
         if (chatJid.isBlank()) return
-        if (!force && !ghostPolicy.guard.allowMarkRead()) {
-            onLog("Ghost Read suppressed MarkRead for $chatJid")
-            return
+        if (!force) {
+            if (!ghostPolicy.guard.allowMarkRead()) {
+                onLog("Ghost Read suppressed MarkRead for $chatJid")
+                return
+            }
+            val ps = powerState.value
+            if (chatJid in ps.chatGhostReadAlwaysJids || chatJid in ps.blueTickAfterReplyJids) {
+                onLog("Per-chat stealth suppressed MarkRead for $chatJid")
+                return
+            }
         }
         val refs = db.messageDao().getUnreadIncomingRefs(chatJid)
         if (refs.isNotEmpty() && NeonizeBridge.isConnected(sessionUuid)) {
@@ -301,6 +308,13 @@ class WaRepository(
     suspend fun sendTextMessage(chatJidRaw: String, text: String, quotedId: String = ""): Boolean {
         val chatJid = normalizeJid(chatJidRaw)
         if (chatJid.isBlank() || text.isBlank()) return false
+        val ps = powerState.value
+        if (chatJid in ps.blueTickAfterReplyJids &&
+            chatJid !in ps.chatGhostReadAlwaysJids &&
+            !ghostPolicy.config.value.ghostRead
+        ) {
+            markChatRead(chatJid, force = true)
+        }
         val localId = "local_${System.currentTimeMillis()}_${UUID.randomUUID().toString().take(6)}"
         val nowSec = System.currentTimeMillis() / 1000L
 
@@ -421,21 +435,32 @@ class WaRepository(
         fileName: String,
         caption: String = "",
     ): Result<String> = withContext(Dispatchers.IO) {
+        val bytes = runCatching {
+            appContext.contentResolver.openInputStream(uri)?.use { it.readBytes() }
+        }.getOrNull() ?: return@withContext Result.failure(IllegalStateException("Failed to read file"))
+        sendMediaBytes(chatJidRaw, bytes, mimeType, fileName, caption)
+    }
+
+    suspend fun sendMediaBytes(
+        chatJidRaw: String,
+        bytes: ByteArray,
+        mimeType: String,
+        fileName: String,
+        caption: String = "",
+        isForwarded: Boolean = false,
+        isPtt: Boolean = false,
+    ): Result<String> = withContext(Dispatchers.IO) {
         val chatJid = normalizeJid(chatJidRaw)
         if (chatJid.isBlank()) return@withContext Result.failure(IllegalArgumentException("Invalid chat"))
         if (!syncMachine.awaitReady(5000L) || !NeonizeBridge.isConnected(sessionUuid)) {
             return@withContext Result.failure(IllegalStateException("WhatsApp not connected"))
         }
 
-        val bytes = runCatching {
-            appContext.contentResolver.openInputStream(uri)?.use { it.readBytes() }
-        }.getOrNull() ?: return@withContext Result.failure(IllegalStateException("Failed to read file"))
-
         val lowerMime = mimeType.lowercase()
         val (msgType, mediaInt, defaultPreview) = when {
             lowerMime.startsWith("image/") -> Triple("image", 0, "Photo")
             lowerMime.startsWith("video/") -> Triple("video", 1, "Video")
-            lowerMime.startsWith("audio/") -> Triple("audio", 2, "Audio")
+            lowerMime.startsWith("audio/") -> Triple("audio", 2, if (isPtt) "Voice Note" else "Audio")
             else -> Triple("document", 3, fileName.ifBlank { "Document" })
         }
 
@@ -443,6 +468,11 @@ class WaRepository(
             return@withContext Result.failure(it)
         }
 
+        val fwdCtx = if (isForwarded) {
+            ContextInfo.newBuilder().setIsForwarded(true).setForwardingScore(1).build()
+        } else {
+            null
+        }
         val msgBuilder = E2EMessage.newBuilder()
         when (msgType) {
             "image" -> msgBuilder.setImageMessage(
@@ -455,6 +485,7 @@ class WaRepository(
                     .setFileLength(upload.fileLength.toLong())
                     .setMimetype(mimeType.ifBlank { "image/jpeg" })
                     .setCaption(caption)
+                    .apply { if (fwdCtx != null) setContextInfo(fwdCtx) }
                     .build()
             )
             "video" -> msgBuilder.setVideoMessage(
@@ -467,6 +498,7 @@ class WaRepository(
                     .setFileLength(upload.fileLength.toLong())
                     .setMimetype(mimeType.ifBlank { "video/mp4" })
                     .setCaption(caption)
+                    .apply { if (fwdCtx != null) setContextInfo(fwdCtx) }
                     .build()
             )
             "audio" -> msgBuilder.setAudioMessage(
@@ -478,7 +510,8 @@ class WaRepository(
                     .setFileSHA256(upload.fileSHA256)
                     .setFileLength(upload.fileLength.toLong())
                     .setMimetype(mimeType.ifBlank { "audio/ogg" })
-                    .setPTT(false)
+                    .setPTT(isPtt)
+                    .apply { if (fwdCtx != null) setContextInfo(fwdCtx) }
                     .build()
             )
             else -> msgBuilder.setDocumentMessage(
@@ -493,6 +526,7 @@ class WaRepository(
                     .setFileName(fileName.ifBlank { "file" })
                     .setTitle(fileName.ifBlank { "file" })
                     .setCaption(caption)
+                    .apply { if (fwdCtx != null) setContextInfo(fwdCtx) }
                     .build()
             )
         }
@@ -528,6 +562,8 @@ class WaRepository(
                 mediaMime = mimeType,
                 receiptStatus = "sent",
                 rawJson = serializeMediaRaw(e2eMsg),
+                senderPlatform = WaDisplayFormatter.inferSenderPlatform(msgId),
+                isForwarded = isForwarded,
             )
         )
         db.chatDao().upsertChat(
@@ -1299,6 +1335,94 @@ class WaRepository(
 
     suspend fun toggleStarMessage(msgId: String, starred: Boolean) {
         db.messageDao().setStarred(msgId, starred)
+    }
+
+    suspend fun deleteMessagesForMe(messageIds: List<String>) {
+        for (id in messageIds) {
+            db.messageDao().deleteById(id)
+        }
+    }
+
+    suspend fun forwardMessages(
+        targetChatJids: List<String>,
+        messages: List<MessageEntity>,
+        hideForwardedTag: Boolean,
+    ): Result<Int> = withContext(Dispatchers.IO) {
+        if (!syncMachine.awaitReady(4000L) || !NeonizeBridge.isConnected(sessionUuid)) {
+            return@withContext Result.failure(IllegalStateException("WhatsApp not connected"))
+        }
+        val cleanTargets = targetChatJids.map { normalizeJid(it) }.filter { it.isNotBlank() }.distinct()
+        if (cleanTargets.isEmpty() || messages.isEmpty()) {
+            return@withContext Result.failure(IllegalArgumentException("Select destination chat and messages"))
+        }
+        val ordered = messages.sortedBy { it.ts }
+        var sentCount = 0
+        for (target in cleanTargets) {
+            for (msg in ordered) {
+                val localFile = msg.mediaPath.takeIf { it.isNotBlank() }?.let(::File)?.takeIf { it.exists() }
+                if (localFile != null && msg.msgType in setOf("image", "video", "audio", "document")) {
+                    val mime = msg.mediaMime.ifBlank { "application/octet-stream" }
+                    val res = sendMediaBytes(
+                        chatJidRaw = target,
+                        bytes = localFile.readBytes(),
+                        mimeType = mime,
+                        fileName = localFile.name,
+                        caption = msg.body.takeUnless { it in setOf("Photo", "Video", "Audio", "Voice Note") }.orEmpty(),
+                        isForwarded = !hideForwardedTag,
+                    )
+                    if (res.isSuccess) sentCount++
+                    continue
+                }
+                val textBody = msg.originalBody.ifBlank { msg.body }.trim()
+                if (textBody.isEmpty()) continue
+                val built = if (hideForwardedTag) {
+                    E2EMessage.newBuilder().setConversation(textBody).build()
+                } else {
+                    E2EMessage.newBuilder()
+                        .setExtendedTextMessage(
+                            ExtendedTextMessage.newBuilder()
+                                .setText(textBody)
+                                .setContextInfo(
+                                    ContextInfo.newBuilder()
+                                        .setIsForwarded(true)
+                                        .setForwardingScore(1)
+                                        .build()
+                                )
+                                .build()
+                        )
+                        .build()
+                }
+                NeonizeBridge.sendMessage(sessionUuid, target, built).onSuccess { resp ->
+                    val newId = resp.id.ifBlank { "fwd_${System.currentTimeMillis()}_${UUID.randomUUID().toString().take(6)}" }
+                    val ts = MessagePayloadExtractor.normalizeTimestampSec(resp.timestamp)
+                        .takeIf { it > 0 } ?: (System.currentTimeMillis() / 1000L)
+                    db.messageDao().upsertMessage(
+                        MessageEntity(
+                            id = newId,
+                            chatId = target,
+                            fromMe = true,
+                            ts = ts,
+                            msgType = "text",
+                            body = textBody,
+                            receiptStatus = "sent",
+                            senderPlatform = WaDisplayFormatter.inferSenderPlatform(newId),
+                            isForwarded = !hideForwardedTag,
+                        )
+                    )
+                    db.chatDao().upsertChat(
+                        jidRaw = target,
+                        isGroup = target.endsWith("@g.us"),
+                        lastMsgId = newId,
+                        lastPreview = textBody,
+                        lastTs = ts,
+                        unreadDelta = 0,
+                    )
+                    sentCount++
+                }
+            }
+        }
+        if (sentCount > 0) Result.success(sentCount)
+        else Result.failure(IllegalStateException("Failed forwarding messages"))
     }
 
     suspend fun markChatUnread(chatJidRaw: String) {

@@ -93,6 +93,7 @@ import kt.sanatani.wapower.ui.theme.WaDimens
 import kt.sanatani.wapower.ui.theme.WaShapes
 import java.io.File
 import java.text.SimpleDateFormat
+import java.util.Calendar
 import java.util.Date
 import java.util.Locale
 
@@ -714,4 +715,33 @@ fun formatShortTime(epochSec: Long): String {
 fun formatMessageTime(epochSec: Long): String {
     if (epochSec <= 0L) return ""
     return SimpleDateFormat("HH:mm", Locale.US).format(Date(epochSec * 1000L))
+}
+
+fun formatFullDateTime(epochSec: Long): String {
+    if (epochSec <= 0L) return "—"
+    return SimpleDateFormat("dd MMM yyyy, HH:mm:ss", Locale.US).format(Date(epochSec * 1000L))
+}
+
+fun dayBucketKey(epochSec: Long): Long {
+    if (epochSec <= 0L) return 0L
+    val cal = Calendar.getInstance().apply {
+        timeInMillis = epochSec * 1000L
+        set(Calendar.HOUR_OF_DAY, 0)
+        set(Calendar.MINUTE, 0)
+        set(Calendar.SECOND, 0)
+        set(Calendar.MILLISECOND, 0)
+    }
+    return cal.timeInMillis
+}
+
+fun formatDateDividerLabel(epochSec: Long): String {
+    if (epochSec <= 0L) return ""
+    val msgDay = dayBucketKey(epochSec)
+    val today = dayBucketKey(System.currentTimeMillis() / 1000L)
+    val yesterday = today - 86_400_000L
+    return when {
+        msgDay == today -> "Today"
+        msgDay == yesterday -> "Yesterday"
+        else -> SimpleDateFormat("dd MMM yyyy", Locale.US).format(Date(epochSec * 1000L))
+    }
 }
