@@ -240,7 +240,7 @@ fun ContactsScreen(
                 ) { contact ->
                     val title = contact.fullName.ifBlank { contact.pushName.ifBlank { contact.jid } }
                     val isGroup = contact.jid.endsWith("@g.us")
-                    Column(modifier = Modifier.animateItem()) {
+                    Column {
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()

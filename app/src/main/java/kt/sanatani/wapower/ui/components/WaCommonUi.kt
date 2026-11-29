@@ -72,12 +72,12 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.scale
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.TextStyle
@@ -366,6 +366,82 @@ fun WaSearchBar(
 }
 
 @Composable
+fun WaLabeledInput(
+    value: String,
+    onValueChange: (String) -> Unit,
+    label: String,
+    placeholder: String,
+    modifier: Modifier = Modifier,
+    singleLine: Boolean = true,
+    trailing: (@Composable () -> Unit)? = null,
+    visualTransformation: androidx.compose.ui.text.input.VisualTransformation = androidx.compose.ui.text.input.VisualTransformation.None,
+    keyboardOptions: KeyboardOptions = KeyboardOptions.Default,
+) {
+    var focused by remember { mutableStateOf(false) }
+    val border = if (focused) WaColors.Primary else WaColors.CardBorder
+
+    Column(
+        modifier = modifier.fillMaxWidth(),
+        verticalArrangement = Arrangement.spacedBy(5.dp),
+    ) {
+        Text(
+            text = label,
+            style = MaterialTheme.typography.labelMedium,
+            color = if (focused) WaColors.PrimaryLight else WaColors.TextSecondary,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+        )
+        Surface(
+            modifier = Modifier
+                .fillMaxWidth()
+                .heightIn(min = WaDimens.ButtonHeight),
+            color = WaColors.InputBackground,
+            shape = RoundedCornerShape(WaShapes.InputRadius),
+            border = BorderStroke(WaShapes.BorderWidth, border),
+        ) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 12.dp, vertical = 10.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                Box(
+                    modifier = Modifier.weight(1f),
+                    contentAlignment = Alignment.CenterStart,
+                ) {
+                    if (value.isEmpty()) {
+                        Text(
+                            text = placeholder,
+                            style = MaterialTheme.typography.bodyLarge,
+                            color = WaColors.TextMuted,
+                            maxLines = if (singleLine) 1 else 2,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+                    BasicTextField(
+                        value = value,
+                        onValueChange = onValueChange,
+                        singleLine = singleLine,
+                        maxLines = if (singleLine) 1 else 4,
+                        textStyle = MaterialTheme.typography.bodyLarge.copy(color = WaColors.TextPrimary),
+                        cursorBrush = SolidColor(WaColors.Primary),
+                        visualTransformation = visualTransformation,
+                        keyboardOptions = keyboardOptions,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .onFocusChanged { focused = it.isFocused },
+                    )
+                }
+                if (trailing != null) {
+                    trailing()
+                }
+            }
+        }
+    }
+}
+
+@Composable
 fun WaFilterChip(
     label: String,
     selected: Boolean,
@@ -572,25 +648,26 @@ fun WaPulseDot(
     inactiveColor: Color = WaColors.TextMuted,
     size: Dp = 8.dp,
 ) {
-    val pulseAlpha = if (active) {
+    val pulseAlphaState = if (active) {
         val transition = rememberInfiniteTransition(label = "dotPulse")
-        val a by transition.animateFloat(
+        transition.animateFloat(
             initialValue = 1.0f,
             targetValue = 0.42f,
             animationSpec = infiniteRepeatable(
-                animation = tween(durationMillis = 1100),
+                animation = tween(durationMillis = 1200),
                 repeatMode = RepeatMode.Reverse,
             ),
             label = "dotAlpha",
         )
-        a
     } else {
-        1.0f
+        null
     }
     Box(
         modifier = Modifier
             .size(size)
-            .alpha(pulseAlpha)
+            .graphicsLayer {
+                alpha = pulseAlphaState?.value ?: 1.0f
+            }
             .clip(CircleShape)
             .background(if (active) activeColor else inactiveColor),
     )

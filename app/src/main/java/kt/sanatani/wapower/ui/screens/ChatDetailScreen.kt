@@ -4,6 +4,8 @@ import android.net.Uri
 import android.provider.OpenableColumns
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.spring
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
@@ -16,20 +18,26 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.automirrored.rounded.Reply
@@ -92,10 +100,12 @@ import kotlinx.coroutines.launch
 import kt.sanatani.wapower.core.GhostConfig
 import kt.sanatani.wapower.db.ChatListRow
 import kt.sanatani.wapower.db.MessageEntity
+import kt.sanatani.wapower.ui.components.WaAnimatedSection
 import kt.sanatani.wapower.ui.components.WaAvatar
 import kt.sanatani.wapower.ui.components.formatMessageTime
 import kt.sanatani.wapower.ui.components.formatShortTime
 import kt.sanatani.wapower.ui.theme.WaColors
+import kt.sanatani.wapower.ui.theme.WaDimens
 import kt.sanatani.wapower.ui.theme.WaShapes
 import org.json.JSONObject
 import java.io.File
@@ -178,16 +188,23 @@ fun ChatDetailScreen(
 
     Scaffold(
         containerColor = WaColors.Background,
+        contentWindowInsets = WindowInsets(0, 0, 0, 0),
         topBar = {
-            Column(modifier = Modifier.background(WaColors.BackgroundSecondary)) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .background(WaColors.BackgroundSecondary)
+                    .statusBarsPadding(),
+            ) {
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(horizontal = 8.dp, vertical = 10.dp),
+                        .heightIn(min = 60.dp)
+                        .padding(horizontal = 8.dp, vertical = 8.dp),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
-                    IconButton(onClick = onBack) {
+                    IconButton(onClick = onBack, modifier = Modifier.size(40.dp)) {
                         Icon(
                             Icons.AutoMirrored.Rounded.ArrowBack,
                             contentDescription = "Back",
@@ -225,14 +242,16 @@ fun ChatDetailScreen(
                     }
 
                     if (!chatJid.endsWith("@g.us")) {
-                        IconButton(onClick = onPlaceVoiceCall, modifier = Modifier.size(44.dp)) {
-                            Icon(Icons.Rounded.Call, contentDescription = "Voice call", tint = WaColors.Primary, modifier = Modifier.size(19.dp))
-                        }
-                        IconButton(onClick = onPlaceVideoCall, modifier = Modifier.size(44.dp)) {
-                            Icon(Icons.Rounded.Videocam, contentDescription = "Video call", tint = WaColors.TextSecondary, modifier = Modifier.size(19.dp))
-                        }
-                        IconButton(onClick = { showYtCallDialog = true }, modifier = Modifier.size(44.dp)) {
-                            Icon(Icons.Rounded.MusicNote, contentDescription = "YT call stream", tint = WaColors.PrimaryLight, modifier = Modifier.size(19.dp))
+                        Row(horizontalArrangement = Arrangement.spacedBy(2.dp)) {
+                            IconButton(onClick = onPlaceVoiceCall, modifier = Modifier.size(38.dp)) {
+                                Icon(Icons.Rounded.Call, contentDescription = "Voice call", tint = WaColors.Primary, modifier = Modifier.size(18.dp))
+                            }
+                            IconButton(onClick = onPlaceVideoCall, modifier = Modifier.size(38.dp)) {
+                                Icon(Icons.Rounded.Videocam, contentDescription = "Video call", tint = WaColors.TextSecondary, modifier = Modifier.size(18.dp))
+                            }
+                            IconButton(onClick = { showYtCallDialog = true }, modifier = Modifier.size(38.dp)) {
+                                Icon(Icons.Rounded.MusicNote, contentDescription = "YT call stream", tint = WaColors.PrimaryLight, modifier = Modifier.size(18.dp))
+                            }
                         }
                     }
 
@@ -252,7 +271,7 @@ fun ChatDetailScreen(
                             )
                             Spacer(Modifier.width(4.dp))
                             Text(
-                                text = "Mark read",
+                                text = "Read",
                                 fontSize = 12.sp,
                                 color = WaColors.Primary,
                             )
@@ -267,117 +286,160 @@ fun ChatDetailScreen(
                 modifier = Modifier
                     .fillMaxWidth()
                     .background(WaColors.BackgroundSecondary)
+                    .navigationBarsPadding()
                     .imePadding(),
             ) {
                 HorizontalDivider(color = WaColors.Divider)
 
-                statusNotice?.let { note ->
-                    Text(
-                        text = note,
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = WaColors.Danger,
-                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
-                    )
+                WaAnimatedSection(visible = statusNotice != null) {
+                    statusNotice?.let { note ->
+                        Text(
+                            text = note,
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = WaColors.Danger,
+                            modifier = Modifier.padding(horizontal = WaDimens.ScreenHorizontal, vertical = 4.dp),
+                        )
+                    }
                 }
 
-                replyTo?.let { quoted ->
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .background(WaColors.SurfaceVariant)
-                            .padding(horizontal = 16.dp, vertical = 8.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                    ) {
+                WaAnimatedSection(visible = replyTo != null) {
+                    replyTo?.let { quoted ->
                         Row(
-                            modifier = Modifier.weight(1f),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .background(WaColors.SurfaceVariant)
+                                .padding(horizontal = WaDimens.ScreenHorizontal, vertical = 8.dp),
                             verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            horizontalArrangement = Arrangement.SpaceBetween,
                         ) {
-                            Box(
-                                modifier = Modifier
-                                    .width(3.dp)
-                                    .height(28.dp)
-                                    .background(WaColors.Primary, RoundedCornerShape(2.dp)),
-                            )
-                            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                                Text(
-                                    text = if (quoted.fromMe) "You" else quoted.senderId.ifBlank { title },
-                                    style = MaterialTheme.typography.labelMedium,
-                                    color = WaColors.Primary,
-                                    maxLines = 1,
+                            Row(
+                                modifier = Modifier.weight(1f),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            ) {
+                                Box(
+                                    modifier = Modifier
+                                        .width(3.dp)
+                                        .height(28.dp)
+                                        .background(WaColors.Primary, RoundedCornerShape(2.dp)),
                                 )
-                                Text(
-                                    text = quoted.body,
-                                    style = MaterialTheme.typography.bodyMedium,
-                                    color = WaColors.TextSecondary,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis,
-                                )
+                                Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                    val qSender = if (quoted.fromMe) {
+                                        "You"
+                                    } else {
+                                        quoted.senderId.takeUnless { it.isBlank() || it.endsWith("@lid") } ?: title
+                                    }
+                                    Text(
+                                        text = qSender,
+                                        style = MaterialTheme.typography.labelMedium,
+                                        color = WaColors.Primary,
+                                        maxLines = 1,
+                                    )
+                                    Text(
+                                        text = quoted.body,
+                                        style = MaterialTheme.typography.bodyMedium,
+                                        color = WaColors.TextSecondary,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                }
                             }
-                        }
-                        IconButton(onClick = { replyTo = null }, modifier = Modifier.size(28.dp)) {
-                            Icon(Icons.Rounded.Close, contentDescription = "Cancel reply", tint = WaColors.TextSecondary, modifier = Modifier.size(16.dp))
+                            IconButton(onClick = { replyTo = null }, modifier = Modifier.size(28.dp)) {
+                                Icon(Icons.Rounded.Close, contentDescription = "Cancel reply", tint = WaColors.TextSecondary, modifier = Modifier.size(16.dp))
+                            }
                         }
                     }
                 }
 
+                var composerFocused by remember { mutableStateOf(false) }
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(horizontal = 10.dp, vertical = 8.dp),
+                        .padding(horizontal = WaDimens.ScreenHorizontal, vertical = 10.dp),
                     verticalAlignment = Alignment.Bottom,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    horizontalArrangement = Arrangement.spacedBy(WaDimens.CompactGap),
                 ) {
-                    IconButton(
-                        onClick = {
-                            attachmentPicker.launch(arrayOf("image/*", "video/*", "audio/*", "*/*"))
-                        },
-                        enabled = !uploadingMedia,
+                    Surface(
+                        color = WaColors.InputBackground,
+                        border = BorderStroke(WaShapes.BorderWidth, WaColors.CardBorder),
+                        shape = RoundedCornerShape(WaShapes.ButtonRadius),
+                        modifier = Modifier.size(WaDimens.ButtonHeight),
                     ) {
-                        if (uploadingMedia) {
-                            CircularProgressIndicator(
-                                modifier = Modifier.size(18.dp),
-                                strokeWidth = 2.dp,
-                                color = WaColors.Primary,
-                            )
-                        } else {
-                            Icon(
-                                Icons.Rounded.AttachFile,
-                                contentDescription = "Attach",
-                                tint = WaColors.TextSecondary,
+                        IconButton(
+                            onClick = {
+                                attachmentPicker.launch(arrayOf("image/*", "video/*", "audio/*", "*/*"))
+                            },
+                            enabled = !uploadingMedia,
+                        ) {
+                            if (uploadingMedia) {
+                                CircularProgressIndicator(
+                                    modifier = Modifier.size(18.dp),
+                                    strokeWidth = 2.dp,
+                                    color = WaColors.Primary,
+                                )
+                            } else {
+                                Icon(
+                                    Icons.Rounded.AttachFile,
+                                    contentDescription = "Attach",
+                                    tint = WaColors.TextSecondary,
+                                    modifier = Modifier.size(18.dp),
+                                )
+                            }
+                        }
+                    }
+
+                    Surface(
+                        color = WaColors.InputBackground,
+                        border = BorderStroke(
+                            WaShapes.BorderWidth,
+                            if (composerFocused) WaColors.Primary else WaColors.CardBorder,
+                        ),
+                        shape = RoundedCornerShape(WaShapes.ButtonRadius),
+                        modifier = Modifier
+                            .weight(1f)
+                            .heightIn(min = WaDimens.ButtonHeight, max = 120.dp),
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 14.dp, vertical = 11.dp),
+                            contentAlignment = Alignment.CenterStart,
+                        ) {
+                            if (inputText.isEmpty()) {
+                                Text(
+                                    text = "Message",
+                                    style = MaterialTheme.typography.bodyLarge,
+                                    color = WaColors.TextMuted,
+                                )
+                            }
+                            BasicTextField(
+                                value = inputText,
+                                onValueChange = { next ->
+                                    val wasBlank = inputText.isBlank()
+                                    inputText = next
+                                    val nowBlank = next.isBlank()
+                                    if (wasBlank != nowBlank) {
+                                        onTypingChanged(!nowBlank)
+                                    }
+                                },
+                                maxLines = 4,
+                                textStyle = MaterialTheme.typography.bodyLarge.copy(color = WaColors.TextPrimary),
+                                cursorBrush = SolidColor(WaColors.Primary),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .onFocusChanged { composerFocused = it.isFocused },
                             )
                         }
                     }
 
-                    OutlinedTextField(
-                        value = inputText,
-                        onValueChange = { next ->
-                            val wasBlank = inputText.isBlank()
-                            inputText = next
-                            val nowBlank = next.isBlank()
-                            if (wasBlank != nowBlank) {
-                                onTypingChanged(!nowBlank)
-                            }
-                        },
-                        modifier = Modifier.weight(1f),
-                        maxLines = 4,
-                        placeholder = { Text("Message", color = WaColors.TextMuted) },
-                        shape = RoundedCornerShape(WaShapes.InputRadius),
-                        colors = OutlinedTextFieldDefaults.colors(
-                            focusedContainerColor = WaColors.InputBackground,
-                            unfocusedContainerColor = WaColors.InputBackground,
-                            focusedBorderColor = WaColors.Primary,
-                            unfocusedBorderColor = WaColors.CardBorder,
-                            focusedTextColor = WaColors.TextPrimary,
-                            unfocusedTextColor = WaColors.TextPrimary,
-                        ),
-                    )
-
                     Surface(
                         color = if (inputText.isNotBlank()) WaColors.ButtonBackground else WaColors.SurfaceElevated,
+                        border = BorderStroke(
+                            WaShapes.BorderWidth,
+                            if (inputText.isNotBlank()) WaColors.Primary else WaColors.CardBorder,
+                        ),
                         shape = RoundedCornerShape(WaShapes.ButtonRadius),
-                        modifier = Modifier.size(48.dp),
+                        modifier = Modifier.size(WaDimens.ButtonHeight),
                     ) {
                         IconButton(
                             onClick = {
@@ -420,6 +482,7 @@ fun ChatDetailScreen(
                 MessageBubbleRow(
                     msg = msg,
                     quotedMsg = quotedMsg,
+                    peerDisplayName = title,
                     isDownloading = msg.id in downloadingIds,
                     onSwipeReply = { replyTo = msg },
                     onLongPress = { selectedMsgForSheet = msg },
@@ -572,6 +635,7 @@ fun ChatDetailScreen(
 private fun MessageBubbleRow(
     msg: MessageEntity,
     quotedMsg: MessageEntity?,
+    peerDisplayName: String,
     isDownloading: Boolean,
     onSwipeReply: () -> Unit,
     onLongPress: () -> Unit,
@@ -579,6 +643,11 @@ private fun MessageBubbleRow(
     onOpenMedia: () -> Unit,
 ) {
     var dragOffset by remember { mutableFloatStateOf(0f) }
+    val smoothOffset by animateFloatAsState(
+        targetValue = dragOffset,
+        animationSpec = spring(stiffness = 600f),
+        label = "swipeReplyOffset",
+    )
     val reactions = remember(msg.reactionsJson) { parseReactions(msg.reactionsJson) }
 
     Box(
@@ -602,7 +671,7 @@ private fun MessageBubbleRow(
     ) {
         Column(
             modifier = Modifier
-                .offset { IntOffset(dragOffset.roundToInt(), 0) }
+                .offset { IntOffset(smoothOffset.roundToInt(), 0) }
                 .widthIn(max = 310.dp),
             horizontalAlignment = if (msg.fromMe) Alignment.End else Alignment.Start,
         ) {
@@ -657,11 +726,17 @@ private fun MessageBubbleRow(
                             border = BorderStroke(1.dp, WaColors.Divider),
                         ) {
                             Column(modifier = Modifier.padding(horizontal = 8.dp, vertical = 6.dp)) {
+                                val quotedSenderLabel = if (quotedMsg.fromMe) {
+                                    "You"
+                                } else {
+                                    quotedMsg.senderId.takeUnless { it.isBlank() || it.endsWith("@lid") } ?: peerDisplayName
+                                }
                                 Text(
-                                    text = if (quotedMsg.fromMe) "You" else quotedMsg.senderId.ifBlank { "Reply" },
+                                    text = quotedSenderLabel,
                                     style = MaterialTheme.typography.labelMedium,
                                     color = WaColors.Primary,
                                     maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
                                 )
                                 Text(
                                     text = quotedMsg.body,

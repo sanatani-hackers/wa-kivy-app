@@ -31,7 +31,6 @@ import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -60,6 +59,7 @@ import kt.sanatani.wapower.features.PowerToolsState
 import kt.sanatani.wapower.features.ReminderItem
 import kt.sanatani.wapower.ui.components.WaAnimatedSection
 import kt.sanatani.wapower.ui.components.WaFilterChip
+import kt.sanatani.wapower.ui.components.WaLabeledInput
 import kt.sanatani.wapower.ui.components.WaPrimaryButton
 import kt.sanatani.wapower.ui.components.WaSearchBar
 import kt.sanatani.wapower.ui.components.WaSecondaryButton
@@ -67,7 +67,6 @@ import kt.sanatani.wapower.ui.components.WaSectionCard
 import kt.sanatani.wapower.ui.components.WaSwitchRow
 import kt.sanatani.wapower.ui.components.WaTabHeader
 import kt.sanatani.wapower.ui.components.formatShortTime
-import kt.sanatani.wapower.ui.components.waTextFieldColors
 import kt.sanatani.wapower.ui.theme.WaColors
 import kt.sanatani.wapower.ui.theme.WaDimens
 import kt.sanatani.wapower.ui.theme.WaShapes
@@ -224,31 +223,28 @@ fun ToolsScreen(
                     }
                 }
 
-                ToolsTextField(
+                WaLabeledInput(
                     value = baseUrl,
                     onValueChange = { baseUrl = it },
                     label = "Base URL",
                     placeholder = "https://api.groq.com/openai/v1",
                 )
-                OutlinedTextField(
+                WaLabeledInput(
                     value = apiKey,
                     onValueChange = { apiKey = it },
-                    modifier = Modifier.fillMaxWidth(),
-                    singleLine = true,
-                    label = { Text("API key", color = WaColors.TextSecondary) },
-                    placeholder = { Text("gsk_... / sk-ant-... / AIza...", color = WaColors.TextMuted) },
+                    label = "API key",
+                    placeholder = "gsk_... / sk-ant-... / AIza...",
                     visualTransformation = if (showApiKey) VisualTransformation.None else PasswordVisualTransformation(),
-                    trailingIcon = {
-                        IconButton(onClick = { showApiKey = !showApiKey }) {
+                    trailing = {
+                        IconButton(onClick = { showApiKey = !showApiKey }, modifier = Modifier.size(28.dp)) {
                             Icon(
                                 imageVector = if (showApiKey) Icons.Rounded.VisibilityOff else Icons.Rounded.Visibility,
                                 contentDescription = null,
                                 tint = WaColors.TextSecondary,
+                                modifier = Modifier.size(18.dp),
                             )
                         }
                     },
-                    shape = RoundedCornerShape(WaShapes.InputRadius),
-                    colors = waTextFieldColors(),
                 )
                 ToolsTextField(
                     value = model,
@@ -656,14 +652,11 @@ private fun ToolsTextField(
     placeholder: String,
     singleLine: Boolean = true,
 ) {
-    OutlinedTextField(
+    WaLabeledInput(
         value = value,
         onValueChange = onValueChange,
-        modifier = Modifier.fillMaxWidth(),
+        label = label,
+        placeholder = placeholder,
         singleLine = singleLine,
-        label = { Text(label, color = WaColors.TextSecondary) },
-        placeholder = { Text(placeholder, color = WaColors.TextMuted) },
-        shape = RoundedCornerShape(WaShapes.InputRadius),
-        colors = waTextFieldColors(),
     )
 }

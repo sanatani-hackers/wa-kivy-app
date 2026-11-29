@@ -178,7 +178,7 @@ fun ChatsScreen(
                         }
                     }
 
-                    Column(modifier = Modifier.animateItem()) {
+                    Column {
                         ChatListItemRow(
                             row = row,
                             onClick = { onOpenChat(row.chat.jid) },

@@ -11,6 +11,7 @@ import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
@@ -49,11 +50,15 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -246,6 +251,14 @@ class MainActivity : ComponentActivity() {
                             }
 
                             else -> {
+                                val tabStateHolder = rememberSaveableStateHolder()
+                                val tabProgress = remember { Animatable(1f) }
+                                val shiftPx = with(LocalDensity.current) { 8.dp.toPx() }
+                                LaunchedEffect(currentTab) {
+                                    tabProgress.snapTo(0f)
+                                    tabProgress.animateTo(1f, tween(140, easing = FastOutSlowInEasing))
+                                }
+
                                 Scaffold(
                                     containerColor = WaColors.Background,
                                     bottomBar = {
@@ -255,109 +268,111 @@ class MainActivity : ComponentActivity() {
                                         )
                                     },
                                 ) { innerPadding ->
-                                    AnimatedContent(
-                                        targetState = currentTab,
-                                        transitionSpec = {
-                                            fadeIn(tween(170)).togetherWith(fadeOut(tween(120)))
-                                        },
+                                    Box(
                                         modifier = Modifier
                                             .fillMaxSize()
-                                            .padding(innerPadding),
-                                        label = "tabSwitch",
-                                    ) { tab ->
-                                        when (tab) {
-                                            MainTab.CHATS -> ChatsScreen(
-                                                activeChats = activeChats,
-                                                archivedChats = archivedChats,
-                                                syncState = state.syncState,
-                                                onOpenChat = { jid -> activeChatJid = jid },
-                                                onTogglePin = { jid, pin ->
-                                                    scope.launch { repo.setChatPinned(jid, pin) }
-                                                },
-                                                onToggleArchive = { jid, arch ->
-                                                    scope.launch { repo.setChatArchived(jid, arch) }
-                                                },
-                                                onToggleMute = { jid, mute ->
-                                                    scope.launch { repo.setChatMuted(jid, mute) }
-                                                },
-                                                onMarkRead = { jid ->
-                                                    scope.launch { repo.markChatRead(jid, force = true) }
-                                                },
-                                                onRequestAvatar = { jid ->
-                                                    repo.fetchProfileAvatarIfNeeded(jid)
-                                                },
-                                            )
+                                            .padding(innerPadding)
+                                            .graphicsLayer {
+                                                val p = tabProgress.value
+                                                alpha = 0.72f + (0.28f * p)
+                                                translationY = (1f - p) * shiftPx
+                                            },
+                                    ) {
+                                        tabStateHolder.SaveableStateProvider(currentTab) {
+                                            when (currentTab) {
+                                                MainTab.CHATS -> ChatsScreen(
+                                                    activeChats = activeChats,
+                                                    archivedChats = archivedChats,
+                                                    syncState = state.syncState,
+                                                    onOpenChat = { jid -> activeChatJid = jid },
+                                                    onTogglePin = { jid, pin ->
+                                                        scope.launch { repo.setChatPinned(jid, pin) }
+                                                    },
+                                                    onToggleArchive = { jid, arch ->
+                                                        scope.launch { repo.setChatArchived(jid, arch) }
+                                                    },
+                                                    onToggleMute = { jid, mute ->
+                                                        scope.launch { repo.setChatMuted(jid, mute) }
+                                                    },
+                                                    onMarkRead = { jid ->
+                                                        scope.launch { repo.markChatRead(jid, force = true) }
+                                                    },
+                                                    onRequestAvatar = { jid ->
+                                                        repo.fetchProfileAvatarIfNeeded(jid)
+                                                    },
+                                                )
 
-                                            MainTab.CONTACTS -> ContactsScreen(
-                                                contacts = contacts,
-                                                onResync = { WaClientManager.resyncContacts() },
-                                                onCheckOnWhatsApp = { phone -> repo.checkOnWhatsApp(phone) },
-                                                onOpenChat = { jid -> activeChatJid = jid },
-                                                onPlaceCall = { jid, isVideo ->
-                                                    callController.placeCall(jid, isVideo)
-                                                    currentTab = MainTab.CALLS
-                                                },
-                                            )
+                                                MainTab.CONTACTS -> ContactsScreen(
+                                                    contacts = contacts,
+                                                    onResync = { WaClientManager.resyncContacts() },
+                                                    onCheckOnWhatsApp = { phone -> repo.checkOnWhatsApp(phone) },
+                                                    onOpenChat = { jid -> activeChatJid = jid },
+                                                    onPlaceCall = { jid, isVideo ->
+                                                        callController.placeCall(jid, isVideo)
+                                                        currentTab = MainTab.CALLS
+                                                    },
+                                                )
 
-                                            MainTab.CALLS -> CallsScreen(
-                                                deck = callDeck,
-                                                callHistory = callHistory,
-                                                onPlaceCall = { target, isVideo -> callController.placeCall(target, isVideo) },
-                                                onAnswerCall = { cid -> callController.answerCall(cid) },
-                                                onAnswerWithMusic = { cid ->
-                                                    val q = callDeck.queue.firstOrNull()?.queryOrUrl ?: "lofi hip hop beats"
-                                                    callController.answerCall(cid, withAutoMusicQuery = q)
-                                                },
-                                                onDeclineCall = { cid -> callController.declineCall(cid) },
-                                                onHangupCall = { cid -> callController.hangupCall(cid) },
-                                                onPauseAudio = { cid -> callController.pauseAudio(cid) },
-                                                onResumeAudio = { cid -> callController.resumeAudio(cid) },
-                                                onStopMedia = { cid -> callController.stopMedia(cid) },
-                                                onSkipNext = { cid -> callController.skipNext(cid) },
-                                                onSearchYouTube = { q -> callController.searchYouTube(q) },
-                                                onStreamYtAudio = { cid, q -> callController.streamYouTubeAudio(cid, q) },
-                                                onStreamYtVideo = { cid, q -> callController.streamYouTubeVideo(cid, q) },
-                                                onEnqueueYt = { url, title, asVid -> callController.enqueueTrack(url, title, asVid) },
-                                                onRemoveQueued = { uid -> callController.removeQueuedTrack(uid) },
-                                                onPlayLocalMedia = { cid, uri, mime, name -> callController.playLocalMediaFile(cid, uri, mime, name) },
-                                                onSetBufferProfile = { callController.setBufferProfile(it) },
-                                                onSetVideoQuality = { callController.setVideoQuality(it) },
-                                                onSetLoopTrack = { callController.setLoopTrack(it) },
-                                                onToggleRecordAudio = { cid -> callController.toggleRecordAudio(cid) },
-                                                onToggleRecordVideo = { cid -> callController.toggleRecordVideo(cid) },
-                                                onSendCallReaction = { cid, emoji -> callController.sendCallReaction(cid, emoji) },
-                                                onToggleVideoInCall = { cid -> callController.toggleVideoInCall(cid) },
-                                            )
+                                                MainTab.CALLS -> CallsScreen(
+                                                    deck = callDeck,
+                                                    callHistory = callHistory,
+                                                    onPlaceCall = { target, isVideo -> callController.placeCall(target, isVideo) },
+                                                    onAnswerCall = { cid -> callController.answerCall(cid) },
+                                                    onAnswerWithMusic = { cid ->
+                                                        val q = callDeck.queue.firstOrNull()?.queryOrUrl ?: "lofi hip hop beats"
+                                                        callController.answerCall(cid, withAutoMusicQuery = q)
+                                                    },
+                                                    onDeclineCall = { cid -> callController.declineCall(cid) },
+                                                    onHangupCall = { cid -> callController.hangupCall(cid) },
+                                                    onPauseAudio = { cid -> callController.pauseAudio(cid) },
+                                                    onResumeAudio = { cid -> callController.resumeAudio(cid) },
+                                                    onStopMedia = { cid -> callController.stopMedia(cid) },
+                                                    onSkipNext = { cid -> callController.skipNext(cid) },
+                                                    onSearchYouTube = { q -> callController.searchYouTube(q) },
+                                                    onStreamYtAudio = { cid, q -> callController.streamYouTubeAudio(cid, q) },
+                                                    onStreamYtVideo = { cid, q -> callController.streamYouTubeVideo(cid, q) },
+                                                    onEnqueueYt = { url, title, asVid -> callController.enqueueTrack(url, title, asVid) },
+                                                    onRemoveQueued = { uid -> callController.removeQueuedTrack(uid) },
+                                                    onPlayLocalMedia = { cid, uri, mime, name -> callController.playLocalMediaFile(cid, uri, mime, name) },
+                                                    onSetBufferProfile = { callController.setBufferProfile(it) },
+                                                    onSetVideoQuality = { callController.setVideoQuality(it) },
+                                                    onSetLoopTrack = { callController.setLoopTrack(it) },
+                                                    onToggleRecordAudio = { cid -> callController.toggleRecordAudio(cid) },
+                                                    onToggleRecordVideo = { cid -> callController.toggleRecordVideo(cid) },
+                                                    onSendCallReaction = { cid, emoji -> callController.sendCallReaction(cid, emoji) },
+                                                    onToggleVideoInCall = { cid -> callController.toggleVideoInCall(cid) },
+                                                )
 
-                                            MainTab.TOOLS -> ToolsScreen(
-                                                powerState = powerState,
-                                                antiDeleteCount = antiDeleteCount,
-                                                antiViewOnceCount = antiViewOnceCount,
-                                                reminders = reminders,
-                                                onCancelReminder = { id -> repo.reminderFeature.cancel(id) },
-                                                onUpdateAnti = { WaClientManager.updateAnti(it) },
-                                                onUpdateAi = { WaClientManager.updateAi(it) },
-                                                onUpdateCallGuard = { WaClientManager.updateCallGuard(it) },
-                                                onUpdateResponder = { WaClientManager.updateResponder(it) },
-                                                onTestAi = { prompt -> WaClientManager.testAiPrompt(prompt) },
-                                                onExportBackup = { uri -> WaClientManager.exportSessionBackup(uri) },
-                                                onImportBackup = { uri -> WaClientManager.importSessionBackup(uri) },
-                                            )
+                                                MainTab.TOOLS -> ToolsScreen(
+                                                    powerState = powerState,
+                                                    antiDeleteCount = antiDeleteCount,
+                                                    antiViewOnceCount = antiViewOnceCount,
+                                                    reminders = reminders,
+                                                    onCancelReminder = { id -> repo.reminderFeature.cancel(id) },
+                                                    onUpdateAnti = { WaClientManager.updateAnti(it) },
+                                                    onUpdateAi = { WaClientManager.updateAi(it) },
+                                                    onUpdateCallGuard = { WaClientManager.updateCallGuard(it) },
+                                                    onUpdateResponder = { WaClientManager.updateResponder(it) },
+                                                    onTestAi = { prompt -> WaClientManager.testAiPrompt(prompt) },
+                                                    onExportBackup = { uri -> WaClientManager.exportSessionBackup(uri) },
+                                                    onImportBackup = { uri -> WaClientManager.importSessionBackup(uri) },
+                                                )
 
-                                            MainTab.SETTINGS -> SettingsScreen(
-                                                state = state,
-                                                onUpdateGhost = { transform -> WaClientManager.updateGhost(transform) },
-                                                onResyncContacts = { WaClientManager.resyncContacts() },
-                                                onOpenConnectionView = { showConnectionPage = true },
-                                                onLogoutReset = {
-                                                    activeChatJid = null
-                                                    showConnectionPage = false
-                                                    WaClientManager.logoutAndReset()
-                                                },
-                                                onCheckUpdates = { WaClientManager.checkLatestRelease() },
-                                                onExportLogs = { uri -> WaClientManager.exportDiagnosticsLog(uri) },
-                                                onClearMediaCache = { WaClientManager.clearMediaCache() },
-                                            )
+                                                MainTab.SETTINGS -> SettingsScreen(
+                                                    state = state,
+                                                    onUpdateGhost = { transform -> WaClientManager.updateGhost(transform) },
+                                                    onResyncContacts = { WaClientManager.resyncContacts() },
+                                                    onOpenConnectionView = { showConnectionPage = true },
+                                                    onLogoutReset = {
+                                                        activeChatJid = null
+                                                        showConnectionPage = false
+                                                        WaClientManager.logoutAndReset()
+                                                    },
+                                                    onCheckUpdates = { WaClientManager.checkLatestRelease() },
+                                                    onExportLogs = { uri -> WaClientManager.exportDiagnosticsLog(uri) },
+                                                    onClearMediaCache = { WaClientManager.clearMediaCache() },
+                                                )
+                                            }
                                         }
                                     }
                                 }
