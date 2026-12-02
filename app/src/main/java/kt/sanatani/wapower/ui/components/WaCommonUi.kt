@@ -16,6 +16,7 @@ import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -43,6 +44,7 @@ import androidx.compose.material.icons.rounded.Call
 import androidx.compose.material.icons.rounded.ChatBubbleOutline
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Contacts
+import androidx.compose.material.icons.rounded.DonutLarge
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material3.Button
@@ -99,10 +101,57 @@ import java.util.Locale
 
 enum class MainTab(val label: String, val icon: ImageVector) {
     CHATS("Chats", Icons.Rounded.ChatBubbleOutline),
+    UPDATES("Updates", Icons.Rounded.DonutLarge),
     CONTACTS("Contacts", Icons.Rounded.Contacts),
     CALLS("Calls", Icons.Rounded.Call),
     TOOLS("Tools", Icons.Rounded.Build),
-    SETTINGS("Settings", Icons.Rounded.Settings),
+}
+
+@Composable
+fun WaProfileHeaderAction(
+    displayName: String,
+    avatarPath: String,
+    onClick: () -> Unit,
+) {
+    Box(
+        modifier = Modifier
+            .size(WaDimens.MinTouchTarget)
+            .clip(CircleShape)
+            .clickable(onClick = onClick),
+        contentAlignment = Alignment.Center,
+    ) {
+        if (avatarPath.isNotBlank() || displayName.isNotBlank()) {
+            WaAvatar(
+                name = displayName.ifBlank { "Me" },
+                avatarPath = avatarPath,
+                size = 34.dp,
+            )
+            Surface(
+                color = WaColors.Background,
+                shape = CircleShape,
+                modifier = Modifier
+                    .align(Alignment.BottomEnd)
+                    .padding(4.dp)
+                    .size(16.dp),
+            ) {
+                Box(contentAlignment = Alignment.Center) {
+                    Icon(
+                        imageVector = Icons.Rounded.Settings,
+                        contentDescription = "Profile & Settings",
+                        tint = WaColors.Primary,
+                        modifier = Modifier.size(11.dp),
+                    )
+                }
+            }
+        } else {
+            Icon(
+                imageVector = Icons.Rounded.Settings,
+                contentDescription = "Profile & Settings",
+                tint = WaColors.Primary,
+                modifier = Modifier.size(22.dp),
+            )
+        }
+    }
 }
 
 @Composable

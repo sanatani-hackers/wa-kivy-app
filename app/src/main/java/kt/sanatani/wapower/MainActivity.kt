@@ -68,6 +68,8 @@ import kotlinx.coroutines.launch
 import kt.sanatani.wapower.calls.ActiveCallInfo
 import kt.sanatani.wapower.core.ConnectionPhase
 import kt.sanatani.wapower.core.WaClientManager
+import kt.sanatani.wapower.core.WaDisplayFormatter
+import kt.sanatani.wapower.db.normalizeJid
 import kt.sanatani.wapower.service.WaForegroundService
 import kt.sanatani.wapower.ui.components.MainTab
 import kt.sanatani.wapower.ui.components.WaBottomBar
@@ -79,8 +81,9 @@ import kt.sanatani.wapower.ui.screens.ChatsScreen
 import kt.sanatani.wapower.ui.screens.ConnectScreen
 import kt.sanatani.wapower.ui.screens.ContactAndGroupInfoScreen
 import kt.sanatani.wapower.ui.screens.ContactsScreen
-import kt.sanatani.wapower.ui.screens.SettingsScreen
+import kt.sanatani.wapower.ui.screens.ProfileAndSettingsScreen
 import kt.sanatani.wapower.ui.screens.ToolsScreen
+import kt.sanatani.wapower.ui.screens.UpdatesScreen
 import kt.sanatani.wapower.ui.theme.WaColors
 import kt.sanatani.wapower.ui.theme.WaDimens
 import kt.sanatani.wapower.ui.theme.WaPowerTheme
@@ -113,9 +116,24 @@ class MainActivity : ComponentActivity() {
                 val callHistory by callController.callHistory.collectAsStateWithLifecycle(initialValue = emptyList())
                 val powerState by WaClientManager.powerState.collectAsStateWithLifecycle()
                 val blockedContacts by repo.blockedContacts.collectAsStateWithLifecycle(initialValue = emptyList())
+                val newsletters by repo.newsletters.collectAsStateWithLifecycle(initialValue = emptyList())
+                val communities by repo.communities.collectAsStateWithLifecycle(initialValue = emptyList())
+                val officialPrivacy by repo.officialPrivacy.collectAsStateWithLifecycle()
                 val antiDeleteCount by repo.antiDeleteHandler.interceptedCount.collectAsStateWithLifecycle()
                 val antiViewOnceCount by repo.antiViewOnceHandler.savedCount.collectAsStateWithLifecycle()
                 val reminders by repo.reminderFeature.reminders.collectAsStateWithLifecycle()
+
+                val normSelfJid = remember(state.selfJid) { normalizeJid(state.selfJid.orEmpty()) }
+                val selfContact = remember(contacts, normSelfJid) {
+                    if (normSelfJid.isBlank()) null else contacts.firstOrNull { normalizeJid(it.jid) == normSelfJid }
+                }
+                val selfDisplayName = remember(state.pushName, selfContact, state.selfJid) {
+                    state.pushName?.takeIf { it.isNotBlank() }
+                        ?: selfContact?.fullName?.takeIf { it.isNotBlank() }
+                        ?: state.selfJid?.let { WaDisplayFormatter.formatPhoneDisplay(it) }
+                        ?: ""
+                }
+                val selfAvatarPath = selfContact?.avatarPath.orEmpty()
 
                 val scope = rememberCoroutineScope()
                 var currentTab by rememberSaveable { mutableStateOf(MainTab.CHATS) }
@@ -123,6 +141,7 @@ class MainActivity : ComponentActivity() {
                 var activeChatHighlightMsgId by rememberSaveable { mutableStateOf<String?>(null) }
                 var activeChatOpenSearch by rememberSaveable { mutableStateOf(false) }
                 var showChatInfoForJid by rememberSaveable { mutableStateOf<String?>(null) }
+                var showProfileSettings by rememberSaveable { mutableStateOf(false) }
                 var showConnectionPage by rememberSaveable { mutableStateOf(false) }
 
                 // Auto-start foreground engine if a saved session already exists and App DND is OFF
@@ -141,11 +160,13 @@ class MainActivity : ComponentActivity() {
                     state.phase == ConnectionPhase.READY
 
                 BackHandler(
-                    enabled = showChatInfoForJid != null ||
+                    enabled = showProfileSettings ||
+                        showChatInfoForJid != null ||
                         activeChatJid != null ||
                         (showConnectionPage && isPairedOrHasSession)
                 ) {
                     when {
+                        showProfileSettings -> showProfileSettings = false
                         showChatInfoForJid != null -> showChatInfoForJid = null
                         activeChatJid != null -> {
                             activeChatJid = null
@@ -168,6 +189,7 @@ class MainActivity : ComponentActivity() {
 
                 val rootKey = when {
                     !isPairedOrHasSession || showConnectionPage -> "connect"
+                    showProfileSettings -> "profile_settings"
                     showChatInfoForJid != null -> "info:${showChatInfoForJid}"
                     activeChatJid != null -> "chat:${activeChatJid}"
                     else -> "home"
@@ -179,11 +201,11 @@ class MainActivity : ComponentActivity() {
                         transitionSpec = {
                             val dur = 220
                             when {
-                                targetState.startsWith("chat:") || targetState.startsWith("info:") -> {
+                                targetState.startsWith("chat:") || targetState.startsWith("info:") || targetState == "profile_settings" -> {
                                     (slideInHorizontally(tween(dur, easing = FastOutSlowInEasing)) { it / 4 } + fadeIn(tween(dur)))
                                         .togetherWith(fadeOut(tween(140)))
                                 }
-                                initialState.startsWith("chat:") || initialState.startsWith("info:") -> {
+                                initialState.startsWith("chat:") || initialState.startsWith("info:") || initialState == "profile_settings" -> {
                                     fadeIn(tween(180))
                                         .togetherWith(slideOutHorizontally(tween(dur, easing = FastOutSlowInEasing)) { it / 4 } + fadeOut(tween(160)))
                                 }
@@ -195,6 +217,40 @@ class MainActivity : ComponentActivity() {
                         label = "rootNavigation",
                     ) { targetKey ->
                         when {
+                            targetKey == "profile_settings" -> {
+                                ProfileAndSettingsScreen(
+                                    state = state,
+                                    selfContact = selfContact,
+                                    officialPrivacy = officialPrivacy,
+                                    blockedContacts = blockedContacts,
+                                    allContacts = contacts,
+                                    onBack = { showProfileSettings = false },
+                                    onRefreshProfileAndPrivacy = { repo.refreshPrivacyAndBlocklist() },
+                                    onFetchMyBio = { repo.fetchMyProfileInfo(normSelfJid) },
+                                    onUpdatePushName = { name -> repo.updateMyPushName(name) },
+                                    onUpdateAboutBio = { bio -> repo.updateMyAboutBio(normSelfJid, bio) },
+                                    onUpdateProfilePhoto = { uri -> repo.updateMyProfilePhoto(normSelfJid, uri) },
+                                    onFetchQrLink = { revoke -> repo.fetchMyContactQrLink(revoke) },
+                                    onUpdateOfficialPrivacy = { key, value -> repo.updateOfficialPrivacy(key, value) },
+                                    onUnblockContact = { jid -> repo.setUserBlocked(jid, false) },
+                                    onUpdateGhost = { transform -> WaClientManager.updateGhost(transform) },
+                                    onResyncContacts = { WaClientManager.resyncContacts() },
+                                    onOpenConnectionView = {
+                                        showProfileSettings = false
+                                        showConnectionPage = true
+                                    },
+                                    onLogoutReset = {
+                                        showProfileSettings = false
+                                        activeChatJid = null
+                                        showConnectionPage = false
+                                        WaClientManager.logoutAndReset()
+                                    },
+                                    onCheckUpdates = { WaClientManager.checkLatestRelease() },
+                                    onExportLogs = { uri -> WaClientManager.exportDiagnosticsLog(uri) },
+                                    onClearMediaCache = { WaClientManager.clearMediaCache() },
+                                )
+                            }
+
                             targetKey == "connect" -> {
                                 ConnectScreen(
                                     state = state,
@@ -442,8 +498,11 @@ class MainActivity : ComponentActivity() {
                                                     contacts = contacts,
                                                     syncState = state.syncState,
                                                     appDndEnabled = state.appDndEnabled,
+                                                    selfName = selfDisplayName,
+                                                    selfAvatar = selfAvatarPath,
                                                     hiddenChatJids = powerState.hiddenChatJids,
                                                     vaultPinHash = powerState.vaultPinHash,
+                                                    onOpenProfileSettings = { showProfileSettings = true },
                                                     onToggleAppDnd = { enabled -> WaClientManager.setAppDnd(enabled) },
                                                     onToggleHideChat = { jid, hidden -> WaClientManager.setChatHidden(jid, hidden) },
                                                     onSetVaultPin = { pin -> WaClientManager.setVaultPin(pin) },
@@ -499,8 +558,40 @@ class MainActivity : ComponentActivity() {
                                                     },
                                                 )
 
+                                                MainTab.UPDATES -> UpdatesScreen(
+                                                    selfJid = normSelfJid,
+                                                    selfName = selfDisplayName,
+                                                    selfAvatar = selfAvatarPath,
+                                                    statusMessages = statusMessages,
+                                                    contacts = contacts,
+                                                    newsletters = newsletters,
+                                                    communities = communities,
+                                                    observeChannelMessages = { jid -> repo.observeNewsletterMessages(jid) },
+                                                    observeCommunitySubGroups = { jid -> repo.observeSubGroups(jid) },
+                                                    onOpenProfileSettings = { showProfileSettings = true },
+                                                    onPostTextStatus = { text, bg, font -> repo.sendTextStatus(text, bg, font) },
+                                                    onPostMediaStatus = { uri, mime, name, cap -> repo.sendMediaStatus(uri, mime, name, cap) },
+                                                    onDownloadStatusMedia = { msgId -> repo.downloadStatusMedia(msgId) },
+                                                    onSyncChannels = { repo.syncNewsletters() },
+                                                    onFetchChannelMessages = { jid -> repo.fetchChannelMessages(jid) },
+                                                    onFollowChannel = { inp -> repo.followChannelByInviteOrJid(inp) },
+                                                    onCreateChannel = { name, desc -> repo.createChannel(name, desc) },
+                                                    onToggleChannelMute = { jid, mute -> repo.toggleChannelMute(jid, mute) },
+                                                    onUnfollowChannel = { jid -> repo.unfollowChannel(jid) },
+                                                    onReactChannelPost = { jid, sid, emoji, mid -> repo.reactToChannelPost(jid, sid, emoji, mid) },
+                                                    onRefreshCommunitySubGroups = { cid -> repo.refreshCommunitySubGroups(cid) },
+                                                    onOpenGroupChat = { gid ->
+                                                        activeChatHighlightMsgId = null
+                                                        activeChatOpenSearch = false
+                                                        activeChatJid = gid
+                                                    },
+                                                )
+
                                                 MainTab.CONTACTS -> ContactsScreen(
                                                     contacts = contacts,
+                                                    selfName = selfDisplayName,
+                                                    selfAvatar = selfAvatarPath,
+                                                    onOpenProfileSettings = { showProfileSettings = true },
                                                     onResync = { WaClientManager.resyncContacts() },
                                                     onCheckOnWhatsApp = { phone -> repo.checkOnWhatsApp(phone) },
                                                     onOpenChat = { jid -> activeChatJid = jid },
@@ -513,6 +604,9 @@ class MainActivity : ComponentActivity() {
                                                 MainTab.CALLS -> CallsScreen(
                                                     deck = callDeck,
                                                     callHistory = callHistory,
+                                                    selfName = selfDisplayName,
+                                                    selfAvatar = selfAvatarPath,
+                                                    onOpenProfileSettings = { showProfileSettings = true },
                                                     onPlaceCall = { target, isVideo -> callController.placeCall(target, isVideo) },
                                                     onAnswerCall = { cid -> callController.answerCall(cid) },
                                                     onAnswerWithMusic = { cid ->
@@ -545,6 +639,9 @@ class MainActivity : ComponentActivity() {
                                                     antiDeleteCount = antiDeleteCount,
                                                     antiViewOnceCount = antiViewOnceCount,
                                                     reminders = reminders,
+                                                    selfName = selfDisplayName,
+                                                    selfAvatar = selfAvatarPath,
+                                                    onOpenProfileSettings = { showProfileSettings = true },
                                                     onCancelReminder = { id -> repo.reminderFeature.cancel(id) },
                                                     onUpdateAnti = { WaClientManager.updateAnti(it) },
                                                     onUpdateAi = { WaClientManager.updateAi(it) },
@@ -553,21 +650,6 @@ class MainActivity : ComponentActivity() {
                                                     onTestAi = { prompt -> WaClientManager.testAiPrompt(prompt) },
                                                     onExportBackup = { uri -> WaClientManager.exportSessionBackup(uri) },
                                                     onImportBackup = { uri -> WaClientManager.importSessionBackup(uri) },
-                                                )
-
-                                                MainTab.SETTINGS -> SettingsScreen(
-                                                    state = state,
-                                                    onUpdateGhost = { transform -> WaClientManager.updateGhost(transform) },
-                                                    onResyncContacts = { WaClientManager.resyncContacts() },
-                                                    onOpenConnectionView = { showConnectionPage = true },
-                                                    onLogoutReset = {
-                                                        activeChatJid = null
-                                                        showConnectionPage = false
-                                                        WaClientManager.logoutAndReset()
-                                                    },
-                                                    onCheckUpdates = { WaClientManager.checkLatestRelease() },
-                                                    onExportLogs = { uri -> WaClientManager.exportDiagnosticsLog(uri) },
-                                                    onClearMediaCache = { WaClientManager.clearMediaCache() },
                                                 )
                                             }
                                         }

@@ -669,33 +669,9 @@ private fun SyncAndGhostPanel(
         HorizontalDivider(color = WaColors.Divider)
 
         Text(
-            text = "Privacy controls",
-            style = MaterialTheme.typography.titleMedium,
-            color = WaColors.TextPrimary,
-        )
-        WaSwitchRow(
-            title = "Ghost read",
-            subtitle = "Hide blue read receipts",
-            checked = state.ghostConfig.ghostRead,
-            onCheckedChange = { v -> onUpdateGhost { it.copy(ghostRead = v) } },
-        )
-        WaSwitchRow(
-            title = "Ghost presence",
-            subtitle = "Appear offline while active",
-            checked = state.ghostConfig.ghostPresence,
-            onCheckedChange = { v -> onUpdateGhost { it.copy(ghostPresence = v) } },
-        )
-        WaSwitchRow(
-            title = "Ghost typing",
-            subtitle = "Hide typing and recording status",
-            checked = state.ghostConfig.ghostTyping,
-            onCheckedChange = { v -> onUpdateGhost { it.copy(ghostTyping = v) } },
-        )
-        WaSwitchRow(
-            title = "Ghost view-once",
-            subtitle = "Save view-once media locally",
-            checked = state.ghostConfig.ghostViewOnceInline,
-            onCheckedChange = { v -> onUpdateGhost { it.copy(ghostViewOnceInline = v) } },
+            text = "Stealth & official WhatsApp privacy are consolidated in Profile & Settings.",
+            style = MaterialTheme.typography.bodyMedium,
+            color = WaColors.TextSecondary,
         )
     }
 }

@@ -61,6 +61,7 @@ import kt.sanatani.wapower.ui.components.WaAnimatedSection
 import kt.sanatani.wapower.ui.components.WaFilterChip
 import kt.sanatani.wapower.ui.components.WaLabeledInput
 import kt.sanatani.wapower.ui.components.WaPrimaryButton
+import kt.sanatani.wapower.ui.components.WaProfileHeaderAction
 import kt.sanatani.wapower.ui.components.WaSearchBar
 import kt.sanatani.wapower.ui.components.WaSecondaryButton
 import kt.sanatani.wapower.ui.components.WaSectionCard
@@ -79,6 +80,9 @@ fun ToolsScreen(
     antiDeleteCount: Int,
     antiViewOnceCount: Int,
     reminders: List<ReminderItem> = emptyList(),
+    selfName: String = "",
+    selfAvatar: String = "",
+    onOpenProfileSettings: () -> Unit = {},
     onCancelReminder: (String) -> Unit = {},
     onUpdateAnti: ((AntiFeaturesConfig) -> AntiFeaturesConfig) -> Unit,
     onUpdateAi: ((AiConfig) -> AiConfig) -> Unit,
@@ -156,6 +160,13 @@ fun ToolsScreen(
         WaTabHeader(
             title = "Tools",
             subtitle = "Protection, Universal AI, Call Guard & backup",
+            trailing = {
+                WaProfileHeaderAction(
+                    displayName = selfName,
+                    avatarPath = selfAvatar,
+                    onClick = onOpenProfileSettings,
+                )
+            },
         )
 
         LazyColumn(

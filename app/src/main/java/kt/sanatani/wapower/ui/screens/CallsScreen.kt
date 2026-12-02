@@ -4,7 +4,6 @@ import android.net.Uri
 import android.provider.OpenableColumns
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -65,6 +64,7 @@ import kt.sanatani.wapower.db.CallLogEntity
 import kt.sanatani.wapower.ui.components.WaAvatar
 import kt.sanatani.wapower.ui.components.WaFilterChip
 import kt.sanatani.wapower.ui.components.WaPrimaryButton
+import kt.sanatani.wapower.ui.components.WaProfileHeaderAction
 import kt.sanatani.wapower.ui.components.WaPulseDot
 import kt.sanatani.wapower.ui.components.WaSearchBar
 import kt.sanatani.wapower.ui.components.WaSecondaryButton
@@ -82,6 +82,9 @@ import kt.sanatani.wapower.ui.theme.WaShapes
 fun CallsScreen(
     deck: CallDeckState,
     callHistory: List<CallLogEntity>,
+    selfName: String = "",
+    selfAvatar: String = "",
+    onOpenProfileSettings: () -> Unit = {},
     onPlaceCall: (target: String, isVideo: Boolean) -> Unit,
     onAnswerCall: (callId: String) -> Unit,
     onAnswerWithMusic: (callId: String) -> Unit = {},
@@ -138,6 +141,11 @@ fun CallsScreen(
             },
             trailing = {
                 WaPulseDot(active = deck.activeCalls.isNotEmpty())
+                WaProfileHeaderAction(
+                    displayName = selfName,
+                    avatarPath = selfAvatar,
+                    onClick = onOpenProfileSettings,
+                )
             },
         )
 
@@ -153,7 +161,6 @@ fun CallsScreen(
                             .fillMaxWidth()
                             .animateItem(),
                         color = WaColors.SurfaceElevated,
-                        border = BorderStroke(WaShapes.BorderWidth, WaColors.Primary.copy(alpha = 0.45f)),
                         shape = RoundedCornerShape(WaShapes.InputRadius),
                     ) {
                         Text(
@@ -465,7 +472,6 @@ private fun ActiveCallCard(
         title = call.peerDisplay.ifBlank { call.peer },
         modifier = modifier,
         elevated = true,
-        accentBorder = true,
     ) {
         Row(
             modifier = Modifier.fillMaxWidth(),

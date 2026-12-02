@@ -106,6 +106,7 @@ import kt.sanatani.wapower.ui.components.WaFilterChip
 import kt.sanatani.wapower.ui.components.WaLabeledInput
 import kt.sanatani.wapower.ui.components.WaMarkdown
 import kt.sanatani.wapower.ui.components.WaPrimaryButton
+import kt.sanatani.wapower.ui.components.WaProfileHeaderAction
 import kt.sanatani.wapower.ui.components.WaPulseDot
 import kt.sanatani.wapower.ui.components.WaSearchBar
 import kt.sanatani.wapower.ui.components.WaSecondaryButton
@@ -132,8 +133,11 @@ fun ChatsScreen(
     contacts: List<ContactEntity> = emptyList(),
     syncState: SyncState,
     appDndEnabled: Boolean = false,
+    selfName: String = "",
+    selfAvatar: String = "",
     hiddenChatJids: Set<String> = emptySet(),
     vaultPinHash: String = "",
+    onOpenProfileSettings: () -> Unit = {},
     onToggleAppDnd: (Boolean) -> Unit = {},
     onToggleHideChat: (String, Boolean) -> Unit = { _, _ -> },
     onSetVaultPin: (String) -> Unit = {},
@@ -513,6 +517,11 @@ fun ChatsScreen(
                                 },
                             )
                         }
+                        WaProfileHeaderAction(
+                            displayName = selfName,
+                            avatarPath = selfAvatar,
+                            onClick = onOpenProfileSettings,
+                        )
                     }
                 }
             }

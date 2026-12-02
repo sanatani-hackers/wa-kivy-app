@@ -46,6 +46,7 @@ import kt.sanatani.wapower.ui.components.WaAnimatedSection
 import kt.sanatani.wapower.ui.components.WaAvatar
 import kt.sanatani.wapower.ui.components.WaFilterChip
 import kt.sanatani.wapower.ui.components.WaPrimaryButton
+import kt.sanatani.wapower.ui.components.WaProfileHeaderAction
 import kt.sanatani.wapower.ui.components.WaSearchBar
 import kt.sanatani.wapower.ui.components.WaSecondaryButton
 import kt.sanatani.wapower.ui.components.WaSectionCard
@@ -62,6 +63,9 @@ private enum class ContactFilter(val label: String) {
 @Composable
 fun ContactsScreen(
     contacts: List<ContactEntity>,
+    selfName: String = "",
+    selfAvatar: String = "",
+    onOpenProfileSettings: () -> Unit = {},
     onResync: () -> Unit,
     onCheckOnWhatsApp: suspend (String) -> WhatsAppCheckResult,
     onOpenChat: (String) -> Unit,
@@ -115,6 +119,11 @@ fun ContactsScreen(
                 icon = Icons.Rounded.Sync,
                 iconTint = WaColors.TextSecondary,
                 compact = true,
+            )
+            WaProfileHeaderAction(
+                displayName = selfName,
+                avatarPath = selfAvatar,
+                onClick = onOpenProfileSettings,
             )
         }
 

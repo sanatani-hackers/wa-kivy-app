@@ -1384,7 +1384,7 @@ private fun SharedLinkRow(
 }
 
 @Composable
-private fun SheetActionItem(
+internal fun SheetActionItem(
     label: String,
     highlight: Boolean = false,
     danger: Boolean = false,

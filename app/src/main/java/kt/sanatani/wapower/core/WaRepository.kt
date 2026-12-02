@@ -62,6 +62,13 @@ data class WhatsAppCheckResult(
     val error: String = "",
 )
 
+private data class QuadStatusPayload(
+    val bytes: ByteArray,
+    val mime: String,
+    val w: Int,
+    val h: Int,
+)
+
 data class GroupParticipantUi(
     val jid: String,
     val lid: String,
@@ -1665,6 +1672,313 @@ class WaRepository(
             db.newsletterDao().upsertAll(entities)
         }
         entities.size
+    }
+
+    suspend fun sendTextStatus(
+        text: String,
+        bgArgb: Int,
+        fontValue: Int = 0,
+    ): Result<String> = withContext(Dispatchers.IO) {
+        val clean = text.trim()
+        if (clean.isEmpty()) return@withContext Result.failure(IllegalArgumentException("Status text cannot be empty"))
+        if (!syncMachine.awaitReady(5000L) || !NeonizeBridge.isConnected(sessionUuid)) {
+            return@withContext Result.failure(IllegalStateException("WhatsApp not connected"))
+        }
+        val font = ExtendedTextMessage.FontType.forNumber(fontValue) ?: ExtendedTextMessage.FontType.SYSTEM
+        val e2eMsg = E2EMessage.newBuilder()
+            .setExtendedTextMessage(
+                ExtendedTextMessage.newBuilder()
+                    .setText(clean)
+                    .setTextArgb(0xFFFFFFFF.toInt())
+                    .setBackgroundArgb(bgArgb)
+                    .setFont(font)
+                    .build()
+            )
+            .build()
+        val resp = NeonizeBridge.sendMessage(sessionUuid, "status@broadcast", e2eMsg).getOrElse {
+            return@withContext Result.failure(it)
+        }
+        val msgId = resp.id.ifBlank { "st_txt_${System.currentTimeMillis()}" }
+        val ts = MessagePayloadExtractor.normalizeTimestampSec(resp.timestamp)
+            .takeIf { it > 0L } ?: (System.currentTimeMillis() / 1000L)
+        db.messageDao().upsertMessage(
+            MessageEntity(
+                id = msgId,
+                chatId = "status@broadcast",
+                senderId = "me",
+                fromMe = true,
+                ts = ts,
+                msgType = "text",
+                body = clean,
+                receiptStatus = "sent",
+                senderPlatform = WaDisplayFormatter.inferSenderPlatform(msgId),
+            )
+        )
+        Result.success(msgId)
+    }
+
+    suspend fun sendMediaStatus(
+        uri: Uri,
+        mimeType: String,
+        fileName: String,
+        caption: String = "",
+    ): Result<String> = withContext(Dispatchers.IO) {
+        if (!syncMachine.awaitReady(5000L) || !NeonizeBridge.isConnected(sessionUuid)) {
+            return@withContext Result.failure(IllegalStateException("WhatsApp not connected"))
+        }
+        val lowerMime = mimeType.lowercase()
+        val isVideo = lowerMime.startsWith("video/")
+        val (bytes, finalMime, width, height) = if (!isVideo) {
+            val prepared = MediaAttachmentHelper.prepareImageBytes(appContext, uri, hdQuality = false)
+                ?: return@withContext Result.failure(IllegalStateException("Failed to prepare status photo"))
+            QuadStatusPayload(prepared.bytes, prepared.mimeType, prepared.width, prepared.height)
+        } else {
+            val raw = runCatching { appContext.contentResolver.openInputStream(uri)?.use { it.readBytes() } }
+                .getOrNull() ?: return@withContext Result.failure(IllegalStateException("Failed reading video"))
+            QuadStatusPayload(raw, mimeType.ifBlank { "video/mp4" }, 0, 0)
+        }
+
+        val mediaInt = if (isVideo) 1 else 0
+        val upload = NeonizeBridge.upload(sessionUuid, bytes, mediaInt).getOrElse {
+            return@withContext Result.failure(it)
+        }
+        val msgBuilder = E2EMessage.newBuilder()
+        if (isVideo) {
+            msgBuilder.setVideoMessage(
+                VideoMessage.newBuilder()
+                    .setURL(upload.url)
+                    .setDirectPath(upload.directPath)
+                    .setMediaKey(upload.mediaKey)
+                    .setFileEncSHA256(upload.fileEncSHA256)
+                    .setFileSHA256(upload.fileSHA256)
+                    .setFileLength(upload.fileLength.toLong())
+                    .setMimetype(finalMime)
+                    .setCaption(caption.trim())
+                    .build()
+            )
+        } else {
+            msgBuilder.setImageMessage(
+                ImageMessage.newBuilder()
+                    .setURL(upload.url)
+                    .setDirectPath(upload.directPath)
+                    .setMediaKey(upload.mediaKey)
+                    .setFileEncSHA256(upload.fileEncSHA256)
+                    .setFileSHA256(upload.fileSHA256)
+                    .setFileLength(upload.fileLength.toLong())
+                    .setMimetype(finalMime)
+                    .setCaption(caption.trim())
+                    .apply {
+                        if (width > 0 && height > 0) {
+                            setWidth(width)
+                            setHeight(height)
+                        }
+                    }
+                    .build()
+            )
+        }
+        val e2eMsg = msgBuilder.build()
+        val resp = NeonizeBridge.sendMessage(sessionUuid, "status@broadcast", e2eMsg).getOrElse {
+            return@withContext Result.failure(it)
+        }
+        val msgId = resp.id.ifBlank { "st_media_${System.currentTimeMillis()}" }
+        val ts = MessagePayloadExtractor.normalizeTimestampSec(resp.timestamp)
+            .takeIf { it > 0L } ?: (System.currentTimeMillis() / 1000L)
+        val msgType = if (isVideo) "video" else "image"
+        val localPath = runCatching {
+            val dir = File(appContext.filesDir, "status_vault").apply { mkdirs() }
+            val ext = MessagePayloadExtractor.extForMedia(msgType, finalMime, fileName)
+            val safeId = msgId.filter { it.isLetterOrDigit() || it == '-' || it == '_' }.take(64)
+            val out = File(dir, "st_$safeId$ext")
+            out.writeBytes(bytes)
+            out.absolutePath
+        }.getOrDefault("")
+
+        db.messageDao().upsertMessage(
+            MessageEntity(
+                id = msgId,
+                chatId = "status@broadcast",
+                senderId = "me",
+                fromMe = true,
+                ts = ts,
+                msgType = msgType,
+                body = caption.trim().ifBlank { if (isVideo) "Video" else "Photo" },
+                mediaPath = localPath,
+                mediaMime = finalMime,
+                receiptStatus = "sent",
+                rawJson = serializeMediaRaw(e2eMsg),
+                senderPlatform = WaDisplayFormatter.inferSenderPlatform(msgId),
+            )
+        )
+        Result.success(msgId)
+    }
+
+    suspend fun fetchChannelMessages(newsletterJidRaw: String, count: Int = 40): Result<Int> =
+        withContext(Dispatchers.IO) {
+            val jid = normalizeJid(newsletterJidRaw)
+            if (jid.isBlank()) return@withContext Result.failure(IllegalArgumentException("Invalid channel"))
+            if (!NeonizeBridge.isConnected(sessionUuid)) {
+                return@withContext Result.failure(IllegalStateException("WhatsApp not connected"))
+            }
+            runCatching { NeonizeBridge.newsletterSubscribeLiveUpdates(sessionUuid, jid) }
+            NeonizeBridge.getNewsletterMessages(sessionUuid, jid, count = count).map { list ->
+                val entities = list.map { ProtocolEventMappers.newsletterMessageFromProto(jid, it) }
+                if (entities.isNotEmpty()) {
+                    db.newsletterDao().upsertMessages(entities)
+                }
+                entities.size
+            }
+        }
+
+    suspend fun followChannelByInviteOrJid(rawInput: String): Result<NewsletterEntity> =
+        withContext(Dispatchers.IO) {
+            val clean = rawInput.trim()
+            if (clean.isEmpty()) return@withContext Result.failure(IllegalArgumentException("Enter channel invite link or JID"))
+            if (!NeonizeBridge.isConnected(sessionUuid)) {
+                return@withContext Result.failure(IllegalStateException("WhatsApp not connected"))
+            }
+            val code = UpdatesAndProfileHelper.extractChannelInviteCode(clean)
+            val meta = if (code.isNotEmpty()) {
+                NeonizeBridge.getNewsletterInfoWithInvite(sessionUuid, code)
+            } else {
+                NeonizeBridge.getNewsletterInfo(sessionUuid, normalizeJid(clean))
+            }.getOrElse { return@withContext Result.failure(it) }
+
+            val jid = NeonizeBridge.jidToString(meta.id)
+            if (jid.isBlank()) return@withContext Result.failure(IllegalStateException("Channel not found"))
+            val followErr = NeonizeBridge.followNewsletter(sessionUuid, jid)
+            if (!followErr.isNullOrBlank()) return@withContext Result.failure(IllegalStateException(followErr))
+            val entity = ProtocolEventMappers.newsletterEntityFromMetadata(meta)
+                ?: return@withContext Result.failure(IllegalStateException("Invalid channel metadata"))
+            db.newsletterDao().upsert(entity)
+            Result.success(entity)
+        }
+
+    suspend fun createChannel(name: String, description: String): Result<NewsletterEntity> =
+        withContext(Dispatchers.IO) {
+            val cleanName = name.trim()
+            if (cleanName.isEmpty()) return@withContext Result.failure(IllegalArgumentException("Channel name required"))
+            if (!NeonizeBridge.isConnected(sessionUuid)) {
+                return@withContext Result.failure(IllegalStateException("WhatsApp not connected"))
+            }
+            NeonizeBridge.createNewsletter(sessionUuid, cleanName, description.trim()).map { meta ->
+                val entity = ProtocolEventMappers.newsletterEntityFromMetadata(meta)
+                    ?: error("Channel creation metadata missing")
+                db.newsletterDao().upsert(entity)
+                entity
+            }
+        }
+
+    suspend fun toggleChannelMute(newsletterJidRaw: String, mute: Boolean): Result<Unit> =
+        withContext(Dispatchers.IO) {
+            val jid = normalizeJid(newsletterJidRaw)
+            if (!NeonizeBridge.isConnected(sessionUuid) || jid.isBlank()) {
+                return@withContext Result.failure(IllegalStateException("WhatsApp not connected"))
+            }
+            val err = NeonizeBridge.newsletterToggleMute(sessionUuid, jid, mute)
+            if (!err.isNullOrBlank()) return@withContext Result.failure(IllegalStateException(err))
+            db.newsletterDao().setMuted(jid, mute)
+            Result.success(Unit)
+        }
+
+    suspend fun unfollowChannel(newsletterJidRaw: String): Result<Unit> = withContext(Dispatchers.IO) {
+        val jid = normalizeJid(newsletterJidRaw)
+        if (!NeonizeBridge.isConnected(sessionUuid) || jid.isBlank()) {
+            return@withContext Result.failure(IllegalStateException("WhatsApp not connected"))
+        }
+        val err = NeonizeBridge.unfollowNewsletter(sessionUuid, jid)
+        if (!err.isNullOrBlank()) return@withContext Result.failure(IllegalStateException(err))
+        db.newsletterDao().deleteMessagesForNewsletter(jid)
+        db.newsletterDao().deleteByJid(jid)
+        Result.success(Unit)
+    }
+
+    suspend fun reactToChannelPost(
+        newsletterJidRaw: String,
+        serverId: Int,
+        emoji: String,
+        msgId: String = "",
+    ): Result<Unit> = withContext(Dispatchers.IO) {
+        val jid = normalizeJid(newsletterJidRaw)
+        if (!NeonizeBridge.isConnected(sessionUuid) || jid.isBlank()) {
+            return@withContext Result.failure(IllegalStateException("WhatsApp not connected"))
+        }
+        val err = NeonizeBridge.newsletterSendReaction(sessionUuid, jid, serverId, emoji, msgId)
+        if (!err.isNullOrBlank()) Result.failure(IllegalStateException(err)) else Result.success(Unit)
+    }
+
+    suspend fun refreshCommunitySubGroups(communityJidRaw: String): Result<Int> = withContext(Dispatchers.IO) {
+        val parent = normalizeJid(communityJidRaw)
+        if (parent.isBlank() || !NeonizeBridge.isConnected(sessionUuid)) {
+            return@withContext Result.failure(IllegalStateException("WhatsApp not connected"))
+        }
+        NeonizeBridge.getSubGroups(sessionUuid, parent).map { list ->
+            for (target in list) {
+                val subJid = NeonizeBridge.jidToString(target.jid)
+                if (subJid.isBlank()) continue
+                val subName = target.groupName.name.trim()
+                db.contactDao().upsertContact(jidRaw = subJid, fullName = subName)
+                db.chatDao().upsertChat(
+                    jidRaw = subJid,
+                    name = subName.ifBlank { null },
+                    isGroup = true,
+                    isParentCommunity = false,
+                    linkedParentJid = parent,
+                )
+            }
+            list.size
+        }
+    }
+
+    suspend fun fetchMyProfileInfo(selfJidRaw: String): Result<String> {
+        val clean = normalizeJid(selfJidRaw)
+        if (clean.isBlank()) return Result.success("")
+        return fetchContactInfoAndRefresh(clean)
+    }
+
+    suspend fun updateMyPushName(newName: String): Result<Unit> = withContext(Dispatchers.IO) {
+        val clean = newName.trim()
+        if (clean.isEmpty()) return@withContext Result.failure(IllegalArgumentException("Display name cannot be empty"))
+        if (!NeonizeBridge.isConnected(sessionUuid)) {
+            return@withContext Result.failure(IllegalStateException("WhatsApp not connected"))
+        }
+        val err = NeonizeBridge.setPushName(sessionUuid, clean)
+        if (!err.isNullOrBlank()) return@withContext Result.failure(IllegalStateException(err))
+        WaClientManager.updatePushNameLocal(clean)
+        Result.success(Unit)
+    }
+
+    suspend fun updateMyAboutBio(selfJidRaw: String, newAbout: String): Result<Unit> = withContext(Dispatchers.IO) {
+        val clean = newAbout.trim()
+        if (!NeonizeBridge.isConnected(sessionUuid)) {
+            return@withContext Result.failure(IllegalStateException("WhatsApp not connected"))
+        }
+        val err = NeonizeBridge.setStatusMessage(sessionUuid, clean)
+        if (!err.isNullOrBlank()) return@withContext Result.failure(IllegalStateException(err))
+        val self = normalizeJid(selfJidRaw)
+        if (self.isNotBlank()) {
+            db.contactDao().upsertContact(jidRaw = self, about = clean)
+        }
+        Result.success(Unit)
+    }
+
+    suspend fun updateMyProfilePhoto(selfJidRaw: String, uri: Uri): Result<String> = withContext(Dispatchers.IO) {
+        if (!NeonizeBridge.isConnected(sessionUuid)) {
+            return@withContext Result.failure(IllegalStateException("WhatsApp not connected"))
+        }
+        val prepared = MediaAttachmentHelper.prepareImageBytes(appContext, uri, hdQuality = false)
+            ?: return@withContext Result.failure(IllegalStateException("Failed to prepare photo"))
+        NeonizeBridge.setProfilePhoto(sessionUuid, prepared.bytes).also { res ->
+            if (res.isSuccess && selfJidRaw.isNotBlank()) {
+                fetchContactInfoAndRefresh(selfJidRaw)
+            }
+        }
+    }
+
+    suspend fun fetchMyContactQrLink(revoke: Boolean = false): Result<String> = withContext(Dispatchers.IO) {
+        if (!NeonizeBridge.isConnected(sessionUuid)) {
+            return@withContext Result.failure(IllegalStateException("WhatsApp not connected"))
+        }
+        NeonizeBridge.getContactQrLink(sessionUuid, revoke)
     }
 
     suspend fun refreshPrivacyAndBlocklist() = withContext(Dispatchers.IO) {

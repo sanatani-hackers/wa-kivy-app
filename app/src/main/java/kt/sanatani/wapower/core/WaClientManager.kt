@@ -428,6 +428,13 @@ object WaClientManager {
         scope.launch { powerStore?.setLivePresenceToasts(enabled) }
     }
 
+    fun updatePushNameLocal(name: String) {
+        val clean = name.trim()
+        if (clean.isNotEmpty()) {
+            _state.update { it.copy(pushName = clean) }
+        }
+    }
+
     fun setFakeRejectMode(jid: String, mode: String) {
         val clean = kt.sanatani.wapower.db.normalizeJid(jid)
         scope.launch {

@@ -2,6 +2,15 @@
 
 All notable changes to **WA power** (`kt.sanatani.wapower`) are documented here following [VERSIONING.md](../VERSIONING.md).
 
+## [0.6.0] - 2026-12-02 (versionCode 6)
+### Added
+- **5-Tab Bottom Navigation:** Reorganized primary navigation to `Chats | Updates | Contacts | Calls | Tools`, with a quick top-right Profile & Settings avatar shortcut on every tab.
+- **Updates Tab (`UpdatesScreen`):**
+  - **Status Rings, Auto-Vault & Status Upload:** View status updates passively without sending seen receipts via interactive fullscreen story viewer (`HorizontalPager` + `ExoPlayer` video), or publish your own **Text Status** (with AMOLED/Gold background swatches) and **Photo / Video Status** (`status@broadcast`).
+  - **Channels (Newsletters):** Follow channels via invite link or JID, create new channels, browse channel post feeds with view counts, send quick reactions, mute/unmute, and unfollow.
+  - **Communities:** Inspect parent communities and browse/open linked announcement and sub-groups (`getSubGroups`).
+- **My Profile & Account Privacy (`ProfileAndSettingsScreen`):** Edit display name (`setPushName`), About bio (`setStatusMessage`), profile photo (`setProfilePhoto`), view/share/reset personal WhatsApp Contact QR code, configure official WhatsApp privacy settings (`Last seen`, `Online`, `Profile photo`, `About`, `Groups`, `Calls`, `Read receipts`), manage Blocked Contacts, and consolidate App Stealth / Ghost Controls cleanly without duplicate Privacy sections across Connect/Tools/Settings.
+
 ## [0.5.0] - 2026-11-29 (versionCode 5)
 ### Added
 - **Multi-Select Chat Management:** Long-press chats to select multiple conversations with a contextual action bar supporting unlimited Pin/Unpin, Mute (`8 hours`, `1 week`, `Always`, or `Unmute`), Archive/Unarchive, Mark Read/Unread, Delete Chat confirmation, Select All, and Secret Vault Hide/Unhide.
