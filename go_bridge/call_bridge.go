@@ -41,22 +41,30 @@ type callHandle struct {
 	id        string
 	call      *meowcaller.Call
 	player    *meowcaller.Player
+	mixer     *callAudioMixer
 	direction string
 
-	mu           sync.Mutex
-	audioPath    string
-	audioLoop    bool
-	audioGen     uint64
-	audioState   string // idle | playing | paused
-	audioCancel  context.CancelFunc
-	audioRec     meowcaller.AudioSink
-	audioRecPath string
-	videoRec     meowcaller.VideoSink
-	videoRecPath string
-	videoCancel  context.CancelFunc
-	videoPath    string
-	videoLoop    bool
-	ended        bool
+	mu               sync.Mutex
+	audioPath        string
+	audioLoop        bool
+	audioGen         uint64
+	audioState       string // idle | playing | paused
+	audioCancel      context.CancelFunc
+	micCancel        context.CancelFunc
+	micPort          int
+	audioRec         meowcaller.AudioSink
+	audioRecPath     string
+	videoRec         meowcaller.VideoSink
+	videoRecPath     string
+	remoteAudioTx    *liveRemoteAudioStream
+	remoteVideoTx    *liveRemoteVideoStream
+	videoCancel      context.CancelFunc
+	videoPath        string
+	videoLoop        bool
+	videoMediaActive bool
+	cameraActive     bool
+	cameraCancel     context.CancelFunc
+	ended            bool
 }
 
 var (
@@ -208,6 +216,7 @@ func cleanupCallClient(uuid string) {
 
 func registerCallHandle(uuid string, entry *callClientEntry, call *meowcaller.Call, direction string) *callHandle {
 	player := meowcaller.NewPlayer()
+	mixer := newCallAudioMixer()
 	call.Subscribe(player)
 
 	h := &callHandle{
@@ -215,9 +224,12 @@ func registerCallHandle(uuid string, entry *callClientEntry, call *meowcaller.Ca
 		id:         call.ID(),
 		call:       call,
 		player:     player,
+		mixer:      mixer,
 		direction:  direction,
 		audioState: "idle",
 	}
+	player.Play(mixer)
+	ensureMediaReceiversAttached(h)
 
 	entry.mu.Lock()
 	entry.calls[call.ID()] = h
@@ -306,21 +318,40 @@ func (h *callHandle) cleanup(reason string) {
 	h.audioLoop = false
 	h.audioGen++
 	h.audioState = "idle"
+	h.videoMediaActive = false
+	h.cameraActive = false
 	vCancel := h.videoCancel
 	h.videoCancel = nil
+	cCancel := h.cameraCancel
+	h.cameraCancel = nil
 	aCancel := h.audioCancel
 	h.audioCancel = nil
+	mCancel := h.micCancel
+	h.micCancel = nil
 	aRec := h.audioRec
 	h.audioRec = nil
 	vRec := h.videoRec
 	h.videoRec = nil
+	rAudio := h.remoteAudioTx
+	h.remoteAudioTx = nil
+	rVideo := h.remoteVideoTx
+	h.remoteVideoTx = nil
 	h.mu.Unlock()
 
+	if cCancel != nil {
+		cCancel()
+	}
 	if vCancel != nil {
 		vCancel()
 	}
 	if aCancel != nil {
 		aCancel()
+	}
+	if mCancel != nil {
+		mCancel()
+	}
+	if h.mixer != nil {
+		_ = h.mixer.Close()
 	}
 	if h.player != nil {
 		h.player.OnFinish(nil)
@@ -331,6 +362,12 @@ func (h *callHandle) cleanup(reason string) {
 	}
 	if vRec != nil {
 		_ = vRec.Close()
+	}
+	if rAudio != nil {
+		_ = rAudio.Close()
+	}
+	if rVideo != nil {
+		_ = rVideo.Close()
 	}
 }
 
@@ -733,6 +770,458 @@ func (s *liveVideoSource) Close() error {
 	return nil
 }
 
+// --------------------------------------------------------------------------- Dual-Source Mixer & Remote Streamers
+
+type callAudioMixer struct {
+	mu           sync.Mutex
+	mode         string // "mic" | "media" | "mix"
+	micGain      float32
+	mediaGain    float32
+	micMuted     bool
+	mediaPaused  bool
+	micSrc       meowcaller.AudioSource
+	mediaSrc     meowcaller.AudioSource
+	mediaGen     uint64
+	mediaFinish  func()
+	closed       bool
+}
+
+func newCallAudioMixer() *callAudioMixer {
+	return &callAudioMixer{
+		mode:      "mic",
+		micGain:   1.0,
+		mediaGain: 1.0,
+	}
+}
+
+func (m *callAudioMixer) Configure(mode string, micGainPct, mediaGainPct int, micMuted bool) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	switch strings.ToLower(strings.TrimSpace(mode)) {
+	case "mic", "media", "mix":
+		m.mode = strings.ToLower(strings.TrimSpace(mode))
+	}
+	if micGainPct >= 0 {
+		if micGainPct > 150 {
+			micGainPct = 150
+		}
+		m.micGain = float32(micGainPct) / 100.0
+	}
+	if mediaGainPct >= 0 {
+		if mediaGainPct > 150 {
+			mediaGainPct = 150
+		}
+		m.mediaGain = float32(mediaGainPct) / 100.0
+	}
+	m.micMuted = micMuted
+}
+
+func (m *callAudioMixer) SetMicSource(src meowcaller.AudioSource) {
+	m.mu.Lock()
+	old := m.micSrc
+	m.micSrc = src
+	m.mu.Unlock()
+	if old != nil && old != src {
+		_ = old.Close()
+	}
+}
+
+func (m *callAudioMixer) SetMediaSource(src meowcaller.AudioSource, gen uint64, onFinish func()) {
+	m.mu.Lock()
+	old := m.mediaSrc
+	m.mediaSrc = src
+	m.mediaGen = gen
+	m.mediaFinish = onFinish
+	m.mediaPaused = false
+	if src != nil && m.mode == "mic" {
+		m.mode = "media"
+	}
+	m.mu.Unlock()
+	if old != nil && old != src {
+		_ = old.Close()
+	}
+}
+
+func (m *callAudioMixer) SetMediaPaused(paused bool) {
+	m.mu.Lock()
+	m.mediaPaused = paused
+	m.mu.Unlock()
+}
+
+func (m *callAudioMixer) ClearMedia() {
+	m.mu.Lock()
+	old := m.mediaSrc
+	m.mediaSrc = nil
+	m.mediaFinish = nil
+	m.mediaPaused = false
+	if m.mode == "media" {
+		m.mode = "mic"
+	}
+	m.mu.Unlock()
+	if old != nil {
+		_ = old.Close()
+	}
+}
+
+func (m *callAudioMixer) Snapshot() (mode string, micPct, mediaPct int, micMuted bool) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return m.mode, int(m.micGain*100.0 + 0.5), int(m.mediaGain*100.0 + 0.5), m.micMuted
+}
+
+func (m *callAudioMixer) ReadFrame() ([]float32, error) {
+	m.mu.Lock()
+	if m.closed {
+		m.mu.Unlock()
+		return nil, io.EOF
+	}
+	mode := m.mode
+	micGain := m.micGain
+	mediaGain := m.mediaGain
+	micMuted := m.micMuted
+	mediaPaused := m.mediaPaused
+	micSrc := m.micSrc
+	mediaSrc := m.mediaSrc
+	mediaGen := m.mediaGen
+	mediaFinish := m.mediaFinish
+	m.mu.Unlock()
+
+	var micFrame []float32
+	useMic := !micMuted && (mode == "mic" || mode == "mix") && micGain > 0.001
+	if micSrc != nil {
+		mf, merr := micSrc.ReadFrame()
+		if merr == io.EOF {
+			m.mu.Lock()
+			if m.micSrc == micSrc {
+				m.micSrc = nil
+			}
+			m.mu.Unlock()
+			_ = micSrc.Close()
+		} else if merr == nil && useMic && len(mf) > 0 {
+			micFrame = mf
+		}
+	}
+
+	var mediaFrame []float32
+	useMedia := !mediaPaused && (mode == "media" || mode == "mix") && mediaGain > 0.001
+	if mediaSrc != nil && useMedia {
+		af, aerr := mediaSrc.ReadFrame()
+		if aerr == nil && len(af) > 0 {
+			mediaFrame = af
+		} else if aerr != nil {
+			if len(af) > 0 && aerr == io.EOF {
+				mediaFrame = af
+			}
+			m.mu.Lock()
+			var cb func()
+			if m.mediaSrc == mediaSrc && m.mediaGen == mediaGen {
+				m.mediaSrc = nil
+				cb = mediaFinish
+				m.mediaFinish = nil
+				if m.mode == "media" {
+					m.mode = "mic"
+				}
+			}
+			m.mu.Unlock()
+			_ = mediaSrc.Close()
+			if cb != nil {
+				go cb()
+			}
+		}
+	}
+
+	if micFrame == nil && mediaFrame == nil {
+		return nil, nil
+	}
+
+	out := make([]float32, meowcaller.FrameSamples)
+	for i := 0; i < meowcaller.FrameSamples; i++ {
+		var s float32
+		if micFrame != nil && i < len(micFrame) {
+			s += micFrame[i] * micGain
+		}
+		if mediaFrame != nil && i < len(mediaFrame) {
+			s += mediaFrame[i] * mediaGain
+		}
+		if s > 1.0 {
+			s = 1.0
+		} else if s < -1.0 {
+			s = -1.0
+		}
+		out[i] = s
+	}
+	return out, nil
+}
+
+func (m *callAudioMixer) Close() error {
+	m.mu.Lock()
+	if m.closed {
+		m.mu.Unlock()
+		return nil
+	}
+	m.closed = true
+	mic := m.micSrc
+	m.micSrc = nil
+	media := m.mediaSrc
+	m.mediaSrc = nil
+	m.mediaFinish = nil
+	m.mu.Unlock()
+	if mic != nil {
+		_ = mic.Close()
+	}
+	if media != nil {
+		_ = media.Close()
+	}
+	return nil
+}
+
+type liveRemoteAudioStream struct {
+	ln        net.Listener
+	port      int
+	frames    chan []byte
+	stopCh    chan struct{}
+	closeOnce sync.Once
+	mu        sync.Mutex
+	conn      net.Conn
+}
+
+func newLiveRemoteAudioStream() (*liveRemoteAudioStream, error) {
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		return nil, err
+	}
+	addr, ok := ln.Addr().(*net.TCPAddr)
+	if !ok {
+		_ = ln.Close()
+		return nil, errors.New("unexpected listener addr")
+	}
+	s := &liveRemoteAudioStream{
+		ln:     ln,
+		port:   addr.Port,
+		frames: make(chan []byte, 64),
+		stopCh: make(chan struct{}),
+	}
+	go s.acceptLoop()
+	return s, nil
+}
+
+func (s *liveRemoteAudioStream) acceptLoop() {
+	for {
+		conn, err := s.ln.Accept()
+		if err != nil {
+			return
+		}
+		s.mu.Lock()
+		old := s.conn
+		s.conn = conn
+		s.mu.Unlock()
+		if old != nil {
+			_ = old.Close()
+		}
+		for {
+			select {
+			case <-s.stopCh:
+				_ = conn.Close()
+				return
+			case pkt, ok := <-s.frames:
+				if !ok {
+					_ = conn.Close()
+					return
+				}
+				if _, werr := conn.Write(pkt); werr != nil {
+					_ = conn.Close()
+					goto nextConn
+				}
+			}
+		}
+	nextConn:
+	}
+}
+
+func (s *liveRemoteAudioStream) Push(frame []float32) {
+	if len(frame) == 0 {
+		return
+	}
+	buf := make([]byte, len(frame)*2)
+	for i, sample := range frame {
+		if sample > 1.0 {
+			sample = 1.0
+		} else if sample < -1.0 {
+			sample = -1.0
+		}
+		v := int16(sample * 32767.0)
+		binary.LittleEndian.PutUint16(buf[2*i:], uint16(v))
+	}
+	select {
+	case <-s.stopCh:
+		return
+	default:
+	}
+	select {
+	case s.frames <- buf:
+	default:
+		// Drop oldest frame under extreme stall so audio latency stays low
+		select {
+		case <-s.frames:
+		default:
+		}
+		select {
+		case s.frames <- buf:
+		default:
+		}
+	}
+}
+
+func (s *liveRemoteAudioStream) Close() error {
+	s.closeOnce.Do(func() {
+		close(s.stopCh)
+		_ = s.ln.Close()
+		s.mu.Lock()
+		c := s.conn
+		s.conn = nil
+		s.mu.Unlock()
+		if c != nil {
+			_ = c.Close()
+		}
+	})
+	return nil
+}
+
+type liveRemoteVideoStream struct {
+	ln        net.Listener
+	port      int
+	aus       chan []byte
+	stopCh    chan struct{}
+	closeOnce sync.Once
+	mu        sync.Mutex
+	conn      net.Conn
+}
+
+func newLiveRemoteVideoStream() (*liveRemoteVideoStream, error) {
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		return nil, err
+	}
+	addr, ok := ln.Addr().(*net.TCPAddr)
+	if !ok {
+		_ = ln.Close()
+		return nil, errors.New("unexpected listener addr")
+	}
+	s := &liveRemoteVideoStream{
+		ln:     ln,
+		port:   addr.Port,
+		aus:    make(chan []byte, 32),
+		stopCh: make(chan struct{}),
+	}
+	go s.acceptLoop()
+	return s, nil
+}
+
+func (s *liveRemoteVideoStream) acceptLoop() {
+	var hdr [4]byte
+	for {
+		conn, err := s.ln.Accept()
+		if err != nil {
+			return
+		}
+		s.mu.Lock()
+		old := s.conn
+		s.conn = conn
+		s.mu.Unlock()
+		if old != nil {
+			_ = old.Close()
+		}
+		for {
+			select {
+			case <-s.stopCh:
+				_ = conn.Close()
+				return
+			case au, ok := <-s.aus:
+				if !ok {
+					_ = conn.Close()
+					return
+				}
+				binary.BigEndian.PutUint32(hdr[:], uint32(len(au)))
+				if _, werr := conn.Write(hdr[:]); werr != nil {
+					_ = conn.Close()
+					goto nextVConn
+				}
+				if _, werr := conn.Write(au); werr != nil {
+					_ = conn.Close()
+					goto nextVConn
+				}
+			}
+		}
+	nextVConn:
+	}
+}
+
+func (s *liveRemoteVideoStream) Push(au []byte) {
+	if len(au) == 0 {
+		return
+	}
+	cp := append([]byte(nil), au...)
+	select {
+	case <-s.stopCh:
+		return
+	default:
+	}
+	select {
+	case s.aus <- cp:
+	default:
+		select {
+		case <-s.aus:
+		default:
+		}
+		select {
+		case s.aus <- cp:
+		default:
+		}
+	}
+}
+
+func (s *liveRemoteVideoStream) Close() error {
+	s.closeOnce.Do(func() {
+		close(s.stopCh)
+		_ = s.ln.Close()
+		s.mu.Lock()
+		c := s.conn
+		s.conn = nil
+		s.mu.Unlock()
+		if c != nil {
+			_ = c.Close()
+		}
+	})
+	return nil
+}
+
+func ensureMediaReceiversAttached(h *callHandle) {
+	h.call.Receive(meowcaller.SinkFunc(func(frame []float32) {
+		h.mu.Lock()
+		aRec := h.audioRec
+		rAudio := h.remoteAudioTx
+		h.mu.Unlock()
+		if rAudio != nil {
+			rAudio.Push(frame)
+		}
+		if aRec != nil {
+			_ = aRec.WriteFrame(frame)
+		}
+	}))
+	h.call.ReceiveVideo(meowcaller.VideoSinkFunc(func(au []byte) {
+		h.mu.Lock()
+		vRec := h.videoRec
+		rVideo := h.remoteVideoTx
+		h.mu.Unlock()
+		if rVideo != nil {
+			rVideo.Push(au)
+		}
+		if vRec != nil {
+			_ = vRec.WriteVideo(au)
+		}
+	}))
+}
+
 func ensureH264Params(au [][]byte, sps, pps []byte) [][]byte {
 	if sps == nil && pps == nil {
 		return au
@@ -950,6 +1439,14 @@ func CallPlayAudio(id *C.char, callID *C.char, path *C.char, loop C.int) *C.char
 		return callJSONErr("call already ended")
 	}
 	oldACancel := h.audioCancel
+	var oldVCancel context.CancelFunc
+	if h.videoMediaActive {
+		oldVCancel = h.videoCancel
+		h.videoCancel = nil
+		h.videoMediaActive = false
+		h.videoPath = ""
+		h.videoLoop = false
+	}
 	h.audioCancel = nil
 	h.audioGen++
 	myGen := h.audioGen
@@ -957,13 +1454,16 @@ func CallPlayAudio(id *C.char, callID *C.char, path *C.char, loop C.int) *C.char
 	h.audioLoop = loop != 0
 	h.audioState = "playing"
 	h.mu.Unlock()
+	if oldVCancel != nil {
+		oldVCancel()
+	}
 	if oldACancel != nil {
 		oldACancel()
 	}
 
 	var attachFinish func(gen uint64)
 	attachFinish = func(gen uint64) {
-		h.player.OnFinish(func() {
+		onDone := func() {
 			go func() {
 				h.mu.Lock()
 				stillMine := !h.ended && h.audioGen == gen
@@ -985,7 +1485,7 @@ func CallPlayAudio(id *C.char, callID *C.char, path *C.char, loop C.int) *C.char
 						h.mu.Unlock()
 						if valid {
 							attachFinish(gen)
-							h.player.Play(nextSrc)
+							h.mixer.SetMediaSource(nextSrc, gen, func() { attachFinish(gen) })
 							return
 						}
 						_ = nextSrc.Close()
@@ -1004,11 +1504,54 @@ func CallPlayAudio(id *C.char, callID *C.char, path *C.char, loop C.int) *C.char
 					"path":    curPath,
 				})
 			}()
-		})
+		}
+		h.mixer.SetMediaSource(src, gen, onDone)
 	}
 
-	attachFinish(myGen)
-	h.player.Play(src)
+	// Keep helper self-contained for loop recursion
+	var onFileEnd func()
+	onFileEnd = func() {
+		go func() {
+			h.mu.Lock()
+			stillMine := !h.ended && h.audioGen == myGen
+			shouldLoop := stillMine && h.audioLoop
+			curPath := h.audioPath
+			if stillMine && !shouldLoop {
+				h.audioState = "idle"
+			}
+			h.mu.Unlock()
+			if !stillMine {
+				return
+			}
+			if shouldLoop {
+				nextSrc, openErr := openAudioSource(curPath)
+				if openErr == nil {
+					h.mu.Lock()
+					valid := !h.ended && h.audioGen == myGen && h.audioLoop
+					h.mu.Unlock()
+					if valid {
+						h.mixer.SetMediaSource(nextSrc, myGen, onFileEnd)
+						return
+					}
+					_ = nextSrc.Close()
+				}
+				emitCallEvent(uuid, map[string]any{
+					"event":   "audio_error",
+					"call_id": cid,
+					"path":    curPath,
+					"error":   fmt.Sprintf("%v", openErr),
+				})
+				return
+			}
+			emitCallEvent(uuid, map[string]any{
+				"event":   "audio_finish",
+				"call_id": cid,
+				"path":    curPath,
+			})
+		}()
+	}
+	_ = attachFinish
+	h.mixer.SetMediaSource(src, myGen, onFileEnd)
 
 	return callJSONOK(map[string]any{
 		"call_id": cid,
@@ -1046,6 +1589,14 @@ func CallPlayPCMStream(id *C.char, callID *C.char, label *C.char, prebufFrames C
 		return callJSONErr("call already ended")
 	}
 	oldACancel := h.audioCancel
+	var oldVCancel context.CancelFunc
+	if h.videoMediaActive {
+		oldVCancel = h.videoCancel
+		h.videoCancel = nil
+		h.videoMediaActive = false
+		h.videoPath = ""
+		h.videoLoop = false
+	}
 	h.audioCancel = func() { _ = src.Close() }
 	h.audioGen++
 	myGen := h.audioGen
@@ -1053,11 +1604,14 @@ func CallPlayPCMStream(id *C.char, callID *C.char, label *C.char, prebufFrames C
 	h.audioLoop = false
 	h.audioState = "playing"
 	h.mu.Unlock()
+	if oldVCancel != nil {
+		oldVCancel()
+	}
 	if oldACancel != nil {
 		oldACancel()
 	}
 
-	h.player.OnFinish(func() {
+	h.mixer.SetMediaSource(src, myGen, func() {
 		go func() {
 			_ = src.Close()
 			h.mu.Lock()
@@ -1086,8 +1640,6 @@ func CallPlayPCMStream(id *C.char, callID *C.char, label *C.char, prebufFrames C
 		}()
 	})
 
-	h.player.Play(src)
-
 	return callJSONOK(map[string]any{
 		"call_id": cid,
 		"port":    src.port,
@@ -1105,7 +1657,7 @@ func CallPauseAudio(id *C.char, callID *C.char) *C.char {
 	h.mu.Lock()
 	h.audioState = "paused"
 	h.mu.Unlock()
-	h.player.Pause()
+	h.mixer.SetMediaPaused(true)
 	return callJSONOK(map[string]any{"call_id": h.id, "audio_state": "paused"})
 }
 
@@ -1118,7 +1670,7 @@ func CallResumeAudio(id *C.char, callID *C.char) *C.char {
 	h.mu.Lock()
 	h.audioState = "playing"
 	h.mu.Unlock()
-	h.player.Resume()
+	h.mixer.SetMediaPaused(false)
 	return callJSONOK(map[string]any{"call_id": h.id, "audio_state": "playing"})
 }
 
@@ -1131,16 +1683,26 @@ func CallStopAudio(id *C.char, callID *C.char) *C.char {
 	h.mu.Lock()
 	aCancel := h.audioCancel
 	h.audioCancel = nil
+	var vCancel context.CancelFunc
+	if h.videoMediaActive {
+		vCancel = h.videoCancel
+		h.videoCancel = nil
+		h.videoMediaActive = false
+		h.videoPath = ""
+		h.videoLoop = false
+	}
 	h.audioLoop = false
 	h.audioGen++
 	h.audioState = "idle"
 	h.audioPath = ""
 	h.mu.Unlock()
+	if vCancel != nil {
+		vCancel()
+	}
 	if aCancel != nil {
 		aCancel()
 	}
-	h.player.OnFinish(nil)
-	h.player.Stop()
+	h.mixer.ClearMedia()
 	return callJSONOK(map[string]any{"call_id": h.id, "audio_state": "idle"})
 }
 
@@ -1201,9 +1763,13 @@ func CallPlayAV(id *C.char, callID *C.char, h264Path *C.char, audioPath *C.char,
 		return callJSONErr("call already ended")
 	}
 	oldCancel := h.videoCancel
+	oldCamCancel := h.cameraCancel
+	h.cameraCancel = nil
+	h.cameraActive = false
 	h.videoCancel = cancel
 	h.videoPath = vPath
 	h.videoLoop = loop != 0
+	h.videoMediaActive = true
 	var oldACancel context.CancelFunc
 	var myAudioGen uint64
 	if firstAudioSrc != nil {
@@ -1217,6 +1783,9 @@ func CallPlayAV(id *C.char, callID *C.char, h264Path *C.char, audioPath *C.char,
 	}
 	h.mu.Unlock()
 
+	if oldCamCancel != nil {
+		oldCamCancel()
+	}
 	if oldCancel != nil {
 		oldCancel()
 	}
@@ -1227,41 +1796,40 @@ func CallPlayAV(id *C.char, callID *C.char, h264Path *C.char, audioPath *C.char,
 	frameDur := time.Second / time.Duration(fpsInt)
 	shouldLoop := loop != 0
 
-	var attachAudioLoop func(gen uint64)
-	attachAudioLoop = func(gen uint64) {
-		if aPath == "" {
-			return
-		}
-		h.player.OnFinish(func() {
-			go func() {
+	var onAVAudioEnd func()
+	onAVAudioEnd = func() {
+		go func() {
+			h.mu.Lock()
+			stillMine := !h.ended && h.audioGen == myAudioGen
+			wantLoop := stillMine && h.audioLoop
+			curA := h.audioPath
+			if stillMine && !wantLoop {
+				h.audioState = "idle"
+			}
+			h.mu.Unlock()
+			if !stillMine || !wantLoop || curA == "" {
+				return
+			}
+			if nxt, oerr := openAudioSource(curA); oerr == nil {
 				h.mu.Lock()
-				stillMine := !h.ended && h.audioGen == gen
-				wantLoop := stillMine && h.audioLoop
-				curA := h.audioPath
-				if stillMine && !wantLoop {
-					h.audioState = "idle"
-				}
+				ok := !h.ended && h.audioGen == myAudioGen && h.audioLoop
 				h.mu.Unlock()
-				if !stillMine || !wantLoop || curA == "" {
+				if ok {
+					h.mixer.SetMediaSource(nxt, myAudioGen, onAVAudioEnd)
 					return
 				}
-				if nxt, oerr := openAudioSource(curA); oerr == nil {
-					h.mu.Lock()
-					ok := !h.ended && h.audioGen == gen && h.audioLoop
-					h.mu.Unlock()
-					if ok {
-						attachAudioLoop(gen)
-						h.player.Play(nxt)
-						return
-					}
-					_ = nxt.Close()
-				}
-			}()
-		})
+				_ = nxt.Close()
+			}
+		}()
 	}
 
 	go func() {
-		defer cancel()
+		defer func() {
+			h.mu.Lock()
+			h.videoMediaActive = false
+			h.mu.Unlock()
+			cancel()
+		}()
 		// Poll every 10ms until call becomes Active so video and audio start locked to t0
 		for i := 0; i < 1500; i++ {
 			if ctx.Err() != nil {
@@ -1289,8 +1857,7 @@ func CallPlayAV(id *C.char, callID *C.char, h264Path *C.char, audioPath *C.char,
 			valid := !h.ended && h.audioGen == myAudioGen
 			h.mu.Unlock()
 			if valid {
-				attachAudioLoop(myAudioGen)
-				h.player.Play(firstAudioSrc)
+				h.mixer.SetMediaSource(firstAudioSrc, myAudioGen, onAVAudioEnd)
 			} else {
 				_ = firstAudioSrc.Close()
 			}
@@ -1406,9 +1973,13 @@ func CallPlayAVStream(id *C.char, callID *C.char, label *C.char, fps C.int, preb
 		return callJSONErr("call already ended")
 	}
 	oldVCancel := h.videoCancel
+	oldCamCancel := h.cameraCancel
 	oldACancel := h.audioCancel
+	h.cameraCancel = nil
+	h.cameraActive = false
 	h.videoCancel = cancel
 	h.audioCancel = cancel
+	h.videoMediaActive = true
 	h.videoPath = lbl
 	h.videoLoop = false
 	h.audioGen++
@@ -1418,6 +1989,9 @@ func CallPlayAVStream(id *C.char, callID *C.char, label *C.char, fps C.int, preb
 	h.audioState = "playing"
 	h.mu.Unlock()
 
+	if oldCamCancel != nil {
+		oldCamCancel()
+	}
 	if oldVCancel != nil {
 		oldVCancel()
 	}
@@ -1428,7 +2002,12 @@ func CallPlayAVStream(id *C.char, callID *C.char, label *C.char, fps C.int, preb
 	frameDur := time.Second / time.Duration(fpsInt)
 
 	go func() {
-		defer cancel()
+		defer func() {
+			h.mu.Lock()
+			h.videoMediaActive = false
+			h.mu.Unlock()
+			cancel()
+		}()
 		for i := 0; i < 1500; i++ {
 			if rawCtx.Err() != nil {
 				return
@@ -1453,7 +2032,7 @@ func CallPlayAVStream(id *C.char, callID *C.char, label *C.char, fps C.int, preb
 			return
 		}
 
-		h.player.OnFinish(func() {
+		h.mixer.SetMediaSource(aSrc, myGen, func() {
 			go func() {
 				defer cancel()
 				h.mu.Lock()
@@ -1481,8 +2060,6 @@ func CallPlayAVStream(id *C.char, callID *C.char, label *C.char, fps C.int, preb
 				})
 			}()
 		})
-
-		h.player.Play(aSrc)
 
 		var startTime time.Time
 		var sentCount int64
@@ -1559,13 +2136,24 @@ func CallStopVideoStream(id *C.char, callID *C.char) *C.char {
 	h.mu.Lock()
 	cancel := h.videoCancel
 	h.videoCancel = nil
+	wasVideoMedia := h.videoMediaActive
+	h.videoMediaActive = false
 	h.videoPath = ""
 	h.videoLoop = false
+	if wasVideoMedia {
+		h.audioLoop = false
+		h.audioGen++
+		h.audioState = "idle"
+		h.audioPath = ""
+	}
 	h.mu.Unlock()
 	if cancel != nil {
 		cancel()
 	}
-	return callJSONOK(map[string]any{"call_id": h.id})
+	if wasVideoMedia {
+		h.mixer.ClearMedia()
+	}
+	return callJSONOK(map[string]any{"call_id": h.id, "video_media_active": false})
 }
 
 //export CallStartVideo
@@ -1617,7 +2205,6 @@ func CallRecordAudio(id *C.char, callID *C.char, wavPath *C.char) *C.char {
 		h.audioRec = nil
 		h.audioRecPath = ""
 		h.mu.Unlock()
-		h.call.Receive(nil)
 		if old != nil {
 			_ = old.Close()
 		}
@@ -1636,7 +2223,7 @@ func CallRecordAudio(id *C.char, callID *C.char, wavPath *C.char) *C.char {
 	if old != nil {
 		_ = old.Close()
 	}
-	h.call.Receive(sink)
+	ensureMediaReceiversAttached(h)
 	return callJSONOK(map[string]any{"call_id": h.id, "recording": true, "path": outPath})
 }
 
@@ -1653,7 +2240,6 @@ func CallRecordVideo(id *C.char, callID *C.char, h264Path *C.char) *C.char {
 		h.videoRec = nil
 		h.videoRecPath = ""
 		h.mu.Unlock()
-		h.call.ReceiveVideo(nil)
 		if old != nil {
 			_ = old.Close()
 		}
@@ -1672,8 +2258,208 @@ func CallRecordVideo(id *C.char, callID *C.char, h264Path *C.char) *C.char {
 	if old != nil {
 		_ = old.Close()
 	}
-	h.call.ReceiveVideo(sink)
+	ensureMediaReceiversAttached(h)
 	return callJSONOK(map[string]any{"call_id": h.id, "recording": true, "path": outPath})
+}
+
+//export CallStartMicStream
+func CallStartMicStream(id *C.char, callID *C.char) *C.char {
+	_, h, err := getCallHandle(C.GoString(id), C.GoString(callID))
+	if err != nil {
+		return callJSONErr(err.Error())
+	}
+	micSrc, err := newLivePCMSource(2)
+	if err != nil {
+		return callJSONErr(fmt.Sprintf("failed starting mic stream: %v", err))
+	}
+	h.mu.Lock()
+	if h.ended {
+		h.mu.Unlock()
+		_ = micSrc.Close()
+		return callJSONErr("call already ended")
+	}
+	oldCancel := h.micCancel
+	h.micCancel = func() { _ = micSrc.Close() }
+	h.micPort = micSrc.port
+	h.mu.Unlock()
+	if oldCancel != nil {
+		oldCancel()
+	}
+	h.mixer.SetMicSource(micSrc)
+	return callJSONOK(map[string]any{"call_id": h.id, "port": micSrc.port})
+}
+
+//export CallStopMicStream
+func CallStopMicStream(id *C.char, callID *C.char) *C.char {
+	_, h, err := getCallHandle(C.GoString(id), C.GoString(callID))
+	if err != nil {
+		return callJSONErr(err.Error())
+	}
+	h.mu.Lock()
+	cancel := h.micCancel
+	h.micCancel = nil
+	h.micPort = 0
+	h.mu.Unlock()
+	h.mixer.SetMicSource(nil)
+	if cancel != nil {
+		cancel()
+	}
+	return callJSONOK(map[string]any{"call_id": h.id})
+}
+
+//export CallSetAudioMix
+func CallSetAudioMix(id *C.char, callID *C.char, mode *C.char, micGainPct C.int, mediaGainPct C.int, micMuted C.int) *C.char {
+	_, h, err := getCallHandle(C.GoString(id), C.GoString(callID))
+	if err != nil {
+		return callJSONErr(err.Error())
+	}
+	mStr := ""
+	if mode != nil {
+		mStr = C.GoString(mode)
+	}
+	h.mixer.Configure(mStr, int(micGainPct), int(mediaGainPct), micMuted != 0)
+	curMode, curMic, curMedia, curMuted := h.mixer.Snapshot()
+	return callJSONOK(map[string]any{
+		"call_id":        h.id,
+		"mode":           curMode,
+		"mic_gain_pct":   curMic,
+		"media_gain_pct": curMedia,
+		"mic_muted":      curMuted,
+	})
+}
+
+//export CallStartRemoteAudioStream
+func CallStartRemoteAudioStream(id *C.char, callID *C.char) *C.char {
+	_, h, err := getCallHandle(C.GoString(id), C.GoString(callID))
+	if err != nil {
+		return callJSONErr(err.Error())
+	}
+	tx, err := newLiveRemoteAudioStream()
+	if err != nil {
+		return callJSONErr(fmt.Sprintf("failed starting remote audio stream: %v", err))
+	}
+	h.mu.Lock()
+	if h.ended {
+		h.mu.Unlock()
+		_ = tx.Close()
+		return callJSONErr("call already ended")
+	}
+	old := h.remoteAudioTx
+	h.remoteAudioTx = tx
+	h.mu.Unlock()
+	if old != nil {
+		_ = old.Close()
+	}
+	ensureMediaReceiversAttached(h)
+	return callJSONOK(map[string]any{"call_id": h.id, "port": tx.port})
+}
+
+//export CallStartRemoteVideoStream
+func CallStartRemoteVideoStream(id *C.char, callID *C.char) *C.char {
+	_, h, err := getCallHandle(C.GoString(id), C.GoString(callID))
+	if err != nil {
+		return callJSONErr(err.Error())
+	}
+	tx, err := newLiveRemoteVideoStream()
+	if err != nil {
+		return callJSONErr(fmt.Sprintf("failed starting remote video stream: %v", err))
+	}
+	h.mu.Lock()
+	if h.ended {
+		h.mu.Unlock()
+		_ = tx.Close()
+		return callJSONErr("call already ended")
+	}
+	old := h.remoteVideoTx
+	h.remoteVideoTx = tx
+	h.mu.Unlock()
+	if old != nil {
+		_ = old.Close()
+	}
+	ensureMediaReceiversAttached(h)
+	return callJSONOK(map[string]any{"call_id": h.id, "port": tx.port})
+}
+
+//export CallStartCameraVideoStream
+func CallStartCameraVideoStream(id *C.char, callID *C.char, fps C.int) *C.char {
+	uuid := C.GoString(id)
+	cid := C.GoString(callID)
+	_, h, err := getCallHandle(uuid, cid)
+	if err != nil {
+		return callJSONErr(err.Error())
+	}
+	fpsInt := int(fps)
+	if fpsInt <= 0 || fpsInt > 30 {
+		fpsInt = 20
+	}
+	vSrc, err := newLiveVideoSource(2)
+	if err != nil {
+		return callJSONErr(fmt.Sprintf("failed starting camera video socket: %v", err))
+	}
+	rawCtx, rawCancel := context.WithCancel(context.Background())
+	var closeOnce sync.Once
+	cancel := func() {
+		closeOnce.Do(func() {
+			rawCancel()
+			_ = vSrc.Close()
+		})
+	}
+
+	h.mu.Lock()
+	if h.ended {
+		h.mu.Unlock()
+		cancel()
+		return callJSONErr("call already ended")
+	}
+	if h.videoMediaActive {
+		h.mu.Unlock()
+		cancel()
+		return callJSONErr("Camera is locked while video playback is active")
+	}
+	oldCam := h.cameraCancel
+	h.cameraCancel = cancel
+	h.cameraActive = true
+	h.mu.Unlock()
+	if oldCam != nil {
+		oldCam()
+	}
+
+	_ = h.call.StartVideo()
+	frameDur := time.Second / time.Duration(fpsInt)
+	go func() {
+		defer func() {
+			h.mu.Lock()
+			h.cameraActive = false
+			h.mu.Unlock()
+			cancel()
+		}()
+		for {
+			au, rerr := vSrc.ReadAU(rawCtx)
+			if rerr != nil || rawCtx.Err() != nil || h.call.State() == meowcaller.CallPhaseEnded {
+				return
+			}
+			_ = h.call.SendVideoWithDuration(au, frameDur)
+		}
+	}()
+	return callJSONOK(map[string]any{"call_id": cid, "port": vSrc.port, "fps": fpsInt})
+}
+
+//export CallStopCameraVideoStream
+func CallStopCameraVideoStream(id *C.char, callID *C.char) *C.char {
+	_, h, err := getCallHandle(C.GoString(id), C.GoString(callID))
+	if err != nil {
+		return callJSONErr(err.Error())
+	}
+	h.mu.Lock()
+	camCancel := h.cameraCancel
+	h.cameraCancel = nil
+	h.cameraActive = false
+	h.mu.Unlock()
+	if camCancel != nil {
+		camCancel()
+	}
+	_ = h.call.StopVideo()
+	return callJSONOK(map[string]any{"call_id": h.id, "camera_active": false})
 }
 
 //export CallSendReaction
@@ -1697,18 +2483,25 @@ func CallListActive(id *C.char) *C.char {
 	entry.mu.Lock()
 	items := make([]map[string]any, 0, len(entry.calls))
 	for _, h := range entry.calls {
+		mixMode, micPct, mediaPct, micMuted := h.mixer.Snapshot()
 		h.mu.Lock()
 		items = append(items, map[string]any{
-			"call_id":     h.id,
-			"peer":        h.call.Peer().String(),
-			"direction":   h.direction,
-			"phase":       phaseString(h.call.State()),
-			"is_video":    h.call.IsVideo(),
-			"audio_state": h.audioState,
-			"audio_path":  h.audioPath,
-			"audio_loop":  h.audioLoop,
-			"video_path":  h.videoPath,
-			"recording":   h.audioRec != nil,
+			"call_id":            h.id,
+			"peer":               h.call.Peer().String(),
+			"direction":          h.direction,
+			"phase":              phaseString(h.call.State()),
+			"is_video":           h.call.IsVideo(),
+			"audio_state":        h.audioState,
+			"audio_path":         h.audioPath,
+			"audio_loop":         h.audioLoop,
+			"video_path":         h.videoPath,
+			"video_media_active": h.videoMediaActive,
+			"camera_active":      h.cameraActive,
+			"audio_mix_mode":     mixMode,
+			"mic_gain_pct":       micPct,
+			"media_gain_pct":     mediaPct,
+			"mic_muted":          micMuted,
+			"recording":          h.audioRec != nil,
 		})
 		h.mu.Unlock()
 	}

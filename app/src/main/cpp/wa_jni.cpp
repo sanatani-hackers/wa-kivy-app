@@ -114,6 +114,8 @@ using FnCallPlayAV = char* (*)(const char*, const char*, const char*, const char
 using FnCallPlayAVStream = char* (*)(const char*, const char*, const char*, int, int);
 using FnCallRecordOrReact = char* (*)(const char*, const char*, const char*);
 using FnCallListActive = char* (*)(const char*);
+using FnCallSetAudioMix = char* (*)(const char*, const char*, const char*, int, int, int);
+using FnCallStartCam = char* (*)(const char*, const char*, int);
 
 struct NeonizeApi {
     void* handle = nullptr;
@@ -218,6 +220,13 @@ struct NeonizeApi {
     FnCallRecordOrReact CallRecordVideo = nullptr;
     FnCallRecordOrReact CallSendReaction = nullptr;
     FnCallListActive CallListActive = nullptr;
+    FnCallIdAction CallStartMicStream = nullptr;
+    FnCallIdAction CallStopMicStream = nullptr;
+    FnCallSetAudioMix CallSetAudioMix = nullptr;
+    FnCallIdAction CallStartRemoteAudioStream = nullptr;
+    FnCallIdAction CallStartRemoteVideoStream = nullptr;
+    FnCallStartCam CallStartCameraVideoStream = nullptr;
+    FnCallIdAction CallStopCameraVideoStream = nullptr;
 };
 
 JavaVM* g_jvm = nullptr;
@@ -552,6 +561,13 @@ bool ensureApiLoaded() {
     resolveOptionalSym(handle, "NewsletterSendReaction", g_api.NewsletterSendReaction);
     resolveOptionalSym(handle, "UploadNewsletter", g_api.UploadNewsletter);
     resolveOptionalSym(handle, "RejectCall", g_api.RejectCall);
+    resolveOptionalSym(handle, "CallStartMicStream", g_api.CallStartMicStream);
+    resolveOptionalSym(handle, "CallStopMicStream", g_api.CallStopMicStream);
+    resolveOptionalSym(handle, "CallSetAudioMix", g_api.CallSetAudioMix);
+    resolveOptionalSym(handle, "CallStartRemoteAudioStream", g_api.CallStartRemoteAudioStream);
+    resolveOptionalSym(handle, "CallStartRemoteVideoStream", g_api.CallStartRemoteVideoStream);
+    resolveOptionalSym(handle, "CallStartCameraVideoStream", g_api.CallStartCameraVideoStream);
+    resolveOptionalSym(handle, "CallStopCameraVideoStream", g_api.CallStopCameraVideoStream);
 
     g_api.handle = handle;
     LOGI("Loaded libneonize.so symbols successfully");
@@ -1268,6 +1284,77 @@ Java_kt_sanatani_wapower_jni_NeonizeBridge_nativeCallSendReaction(
     std::string cid = jstringToStdString(env, callId);
     std::string rx = jstringToStdString(env, reaction);
     return consumeCString(env, g_api.CallSendReaction(id.c_str(), cid.c_str(), rx.c_str()));
+}
+
+extern "C" JNIEXPORT jstring JNICALL
+Java_kt_sanatani_wapower_jni_NeonizeBridge_nativeCallStartMicStream(JNIEnv* env, jobject, jstring uuid, jstring callId) {
+    if (!ensureApiLoaded() || !g_api.CallStartMicStream) return utf8ToJString(env, "{\"ok\":false,\"error\":\"not loaded\"}");
+    std::string id = jstringToStdString(env, uuid);
+    std::string cid = jstringToStdString(env, callId);
+    return consumeCString(env, g_api.CallStartMicStream(id.c_str(), cid.c_str()));
+}
+
+extern "C" JNIEXPORT jstring JNICALL
+Java_kt_sanatani_wapower_jni_NeonizeBridge_nativeCallStopMicStream(JNIEnv* env, jobject, jstring uuid, jstring callId) {
+    if (!ensureApiLoaded() || !g_api.CallStopMicStream) return utf8ToJString(env, "{\"ok\":false,\"error\":\"not loaded\"}");
+    std::string id = jstringToStdString(env, uuid);
+    std::string cid = jstringToStdString(env, callId);
+    return consumeCString(env, g_api.CallStopMicStream(id.c_str(), cid.c_str()));
+}
+
+extern "C" JNIEXPORT jstring JNICALL
+Java_kt_sanatani_wapower_jni_NeonizeBridge_nativeCallSetAudioMix(
+    JNIEnv* env, jobject, jstring uuid, jstring callId, jstring mode, jint micGainPct, jint mediaGainPct, jint micMuted
+) {
+    if (!ensureApiLoaded() || !g_api.CallSetAudioMix) return utf8ToJString(env, "{\"ok\":false,\"error\":\"not loaded\"}");
+    std::string id = jstringToStdString(env, uuid);
+    std::string cid = jstringToStdString(env, callId);
+    std::string m = jstringToStdString(env, mode);
+    return consumeCString(
+        env,
+        g_api.CallSetAudioMix(
+            id.c_str(),
+            cid.c_str(),
+            m.c_str(),
+            static_cast<int>(micGainPct),
+            static_cast<int>(mediaGainPct),
+            static_cast<int>(micMuted)
+        )
+    );
+}
+
+extern "C" JNIEXPORT jstring JNICALL
+Java_kt_sanatani_wapower_jni_NeonizeBridge_nativeCallStartRemoteAudioStream(JNIEnv* env, jobject, jstring uuid, jstring callId) {
+    if (!ensureApiLoaded() || !g_api.CallStartRemoteAudioStream) return utf8ToJString(env, "{\"ok\":false,\"error\":\"not loaded\"}");
+    std::string id = jstringToStdString(env, uuid);
+    std::string cid = jstringToStdString(env, callId);
+    return consumeCString(env, g_api.CallStartRemoteAudioStream(id.c_str(), cid.c_str()));
+}
+
+extern "C" JNIEXPORT jstring JNICALL
+Java_kt_sanatani_wapower_jni_NeonizeBridge_nativeCallStartRemoteVideoStream(JNIEnv* env, jobject, jstring uuid, jstring callId) {
+    if (!ensureApiLoaded() || !g_api.CallStartRemoteVideoStream) return utf8ToJString(env, "{\"ok\":false,\"error\":\"not loaded\"}");
+    std::string id = jstringToStdString(env, uuid);
+    std::string cid = jstringToStdString(env, callId);
+    return consumeCString(env, g_api.CallStartRemoteVideoStream(id.c_str(), cid.c_str()));
+}
+
+extern "C" JNIEXPORT jstring JNICALL
+Java_kt_sanatani_wapower_jni_NeonizeBridge_nativeCallStartCameraVideoStream(
+    JNIEnv* env, jobject, jstring uuid, jstring callId, jint fps
+) {
+    if (!ensureApiLoaded() || !g_api.CallStartCameraVideoStream) return utf8ToJString(env, "{\"ok\":false,\"error\":\"not loaded\"}");
+    std::string id = jstringToStdString(env, uuid);
+    std::string cid = jstringToStdString(env, callId);
+    return consumeCString(env, g_api.CallStartCameraVideoStream(id.c_str(), cid.c_str(), static_cast<int>(fps)));
+}
+
+extern "C" JNIEXPORT jstring JNICALL
+Java_kt_sanatani_wapower_jni_NeonizeBridge_nativeCallStopCameraVideoStream(JNIEnv* env, jobject, jstring uuid, jstring callId) {
+    if (!ensureApiLoaded() || !g_api.CallStopCameraVideoStream) return utf8ToJString(env, "{\"ok\":false,\"error\":\"not loaded\"}");
+    std::string id = jstringToStdString(env, uuid);
+    std::string cid = jstringToStdString(env, callId);
+    return consumeCString(env, g_api.CallStopCameraVideoStream(id.c_str(), cid.c_str()));
 }
 
 // ---- Extended Messaging, Profile, Privacy, Group, Community & Newsletter JNI ----

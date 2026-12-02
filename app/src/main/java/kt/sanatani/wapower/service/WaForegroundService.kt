@@ -13,6 +13,7 @@ import androidx.core.app.NotificationCompat
 import androidx.core.content.ContextCompat
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.combine
@@ -27,18 +28,27 @@ import kt.sanatani.wapower.jni.NeonizeBridge
 class WaForegroundService : Service() {
 
     private val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+    private var statusCollectorJob: Job? = null
+
+    @Volatile
+    private var isStopping: Boolean = false
 
     override fun onCreate() {
         super.onCreate()
         createNotificationChannel()
         WaClientManager.init(applicationContext)
         startForeground(NOTIFICATION_ID, buildNotification("Initializing WA power..."))
+        ensureStatusObserver()
+    }
 
-        serviceScope.launch {
+    private fun ensureStatusObserver() {
+        if (statusCollectorJob?.isActive == true) return
+        statusCollectorJob = serviceScope.launch {
             combine(
                 WaClientManager.state,
                 WaClientManager.callController.deckState,
             ) { state, deck -> state to deck }.collect { (state, deck) ->
+                if (isStopping) return@collect
                 val ghostSuffix = if (state.ghostConfig.ghostPresence || state.ghostConfig.ghostRead) {
                     " • Ghost"
                 } else {
@@ -55,7 +65,7 @@ class WaForegroundService : Service() {
                             "Call • $peer (${activeCall.phase}) • ${ramMb}MB"
                         }
                     }
-                    state.phase == ConnectionPhase.STOPPED -> "Engine idle"
+                    state.phase == ConnectionPhase.STOPPED -> "Stopped"
                     state.phase == ConnectionPhase.AWAITING_PAIRING -> "Waiting for pairing..."
                     state.phase == ConnectionPhase.LOGGED_OUT -> "Logged out"
                     state.phase == ConnectionPhase.ERROR -> "Error: ${state.lastError ?: "connection issue"}"
@@ -67,8 +77,10 @@ class WaForegroundService : Service() {
                         "Connected (${state.selfJid ?: "WhatsApp"})$ghostSuffix"
                     else -> "Connecting to WhatsApp..."
                 }
-                val nm = getSystemService(NotificationManager::class.java)
-                nm?.notify(NOTIFICATION_ID, buildNotification(text))
+                if (!isStopping) {
+                    val nm = getSystemService(NotificationManager::class.java)
+                    nm?.notify(NOTIFICATION_ID, buildNotification(text))
+                }
             }
         }
     }
@@ -76,13 +88,23 @@ class WaForegroundService : Service() {
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         when (intent?.action) {
             ACTION_STOP -> {
-                WaClientManager.stopEngine()
+                isStopping = true
+                statusCollectorJob?.cancel()
+                statusCollectorJob = null
+                val nm = getSystemService(NotificationManager::class.java)
                 stopForeground(STOP_FOREGROUND_REMOVE)
-                stopSelf()
+                nm?.cancel(NOTIFICATION_ID)
+                serviceScope.launch {
+                    WaClientManager.stopEngineAndWait()
+                    nm?.cancel(NOTIFICATION_ID)
+                    stopSelf()
+                }
                 return START_NOT_STICKY
             }
 
             ACTION_START -> {
+                isStopping = false
+                ensureStatusObserver()
                 val forceNew = intent.getBooleanExtra(EXTRA_NEW_DEVICE, false)
                 WaClientManager.startEngine(forceNewDevice = forceNew)
             }

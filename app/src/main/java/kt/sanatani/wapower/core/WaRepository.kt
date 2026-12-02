@@ -123,6 +123,9 @@ class WaRepository(
     private var appInForeground = true
 
     @Volatile
+    var activeViewingChatJid: String? = null
+
+    @Volatile
     private var resyncDoneThisSession = false
 
     private var bgIdleJob: Job? = null
@@ -336,6 +339,7 @@ class WaRepository(
         }
         db.messageDao().markIncomingReadLocal(chatJid)
         db.chatDao().clearUnread(chatJid)
+        WaNotificationHelper.clearChatNotification(appContext, chatJid)
     }
 
     suspend fun sendTextMessage(chatJidRaw: String, text: String, quotedId: String = ""): Boolean {
@@ -1244,6 +1248,41 @@ class WaRepository(
             unreadDelta = if (fromMe) 0 else 1,
         )
 
+        if (!fromMe && (!appInForeground || normalizeJid(activeViewingChatJid) != chatId)) {
+            val ps = powerState.value
+            val isHiddenVault = chatId in ps.hiddenChatJids
+            val chatEntity = db.chatDao().getByJid(chatId)
+            val senderContact = db.contactDao().getByJid(senderId.ifBlank { chatId })
+            val chatContact = db.contactDao().getByJid(chatId)
+            val resolvedSender = WaDisplayFormatter.resolveDisplayName(
+                rawName = pushName,
+                jid = senderId.ifBlank { chatId },
+                contactFullName = senderContact?.fullName,
+                contactPushName = senderContact?.pushName,
+                contactPhone = senderContact?.phone,
+            )
+            val resolvedChatTitle = WaDisplayFormatter.resolveDisplayName(
+                rawName = chatEntity?.name.orEmpty(),
+                jid = chatId,
+                contactFullName = chatContact?.fullName,
+                contactPushName = chatContact?.pushName ?: pushName,
+                contactPhone = chatContact?.phone,
+            )
+            val avatarPath = (chatEntity?.avatarPath.orEmpty().ifBlank { chatContact?.avatarPath.orEmpty() })
+                .ifBlank { senderContact?.avatarPath.orEmpty() }
+            WaNotificationHelper.postIncomingMessageNotification(
+                context = appContext,
+                chatJid = chatId,
+                chatTitle = resolvedChatTitle,
+                senderName = resolvedSender,
+                messageText = extracted.preview,
+                timestampSec = tsVal,
+                isGroup = isGroup,
+                isHiddenVault = isHiddenVault,
+                avatarPath = avatarPath,
+            )
+        }
+
         if (extracted.msgType == "text" && extracted.body.isNotBlank()) {
             dispatchAutomationsAsync(chatId, msgId, extracted.body, fromMe, tsVal)
         }
@@ -1953,7 +1992,14 @@ class WaRepository(
             return@withContext Result.failure(IllegalStateException("WhatsApp not connected"))
         }
         val err = NeonizeBridge.setStatusMessage(sessionUuid, clean)
-        if (!err.isNullOrBlank()) return@withContext Result.failure(IllegalStateException(err))
+        if (!err.isNullOrBlank()) {
+            val friendly = if ("404" in err || "not-found" in err.lowercase() || "graphql" in err.lowercase()) {
+                "WhatsApp Web companion links cannot update About bio on server — change About from your primary phone."
+            } else {
+                err
+            }
+            return@withContext Result.failure(IllegalStateException(friendly))
+        }
         val self = normalizeJid(selfJidRaw)
         if (self.isNotBlank()) {
             db.contactDao().upsertContact(jidRaw = self, about = clean)

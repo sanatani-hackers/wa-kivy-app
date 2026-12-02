@@ -14,6 +14,8 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -102,6 +104,7 @@ import kt.sanatani.wapower.db.BlockedContactEntity
 import kt.sanatani.wapower.db.ContactEntity
 import kt.sanatani.wapower.db.normalizeJid
 import kt.sanatani.wapower.ui.components.WaAvatar
+import kt.sanatani.wapower.ui.components.WaFilterChip
 import kt.sanatani.wapower.ui.components.WaSecondaryButton
 import kt.sanatani.wapower.ui.components.WaSwitchRow
 import kt.sanatani.wapower.ui.theme.WaColors
@@ -117,7 +120,7 @@ private enum class SettingsSheetKind {
     UPDATES_ABOUT,
 }
 
-@OptIn(ExperimentalMaterial3Api::class)
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
 fun ProfileAndSettingsScreen(
     state: WaUiState,
@@ -679,22 +682,29 @@ fun ProfileAndSettingsScreen(
             onDismissRequest = { showEditNameDialog = false },
             containerColor = WaColors.SurfaceElevated,
             titleContentColor = WaColors.TextPrimary,
-            title = { Text("Edit Display Name") },
+            title = { Text("Enter your name") },
             text = {
-                OutlinedTextField(
-                    value = nameDraft,
-                    onValueChange = { nameDraft = it },
-                    singleLine = true,
-                    shape = RoundedCornerShape(WaShapes.InputRadius),
-                    colors = OutlinedTextFieldDefaults.colors(
-                        focusedBorderColor = WaColors.Primary,
-                        unfocusedBorderColor = Color.Transparent,
-                        focusedContainerColor = WaColors.InputBackground,
-                        unfocusedContainerColor = WaColors.InputBackground,
-                        focusedTextColor = WaColors.TextPrimary,
-                        unfocusedTextColor = WaColors.TextPrimary,
-                    ),
-                )
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    OutlinedTextField(
+                        value = nameDraft,
+                        onValueChange = { if (it.length <= 25) nameDraft = it },
+                        singleLine = true,
+                        shape = RoundedCornerShape(WaShapes.InputRadius),
+                        colors = OutlinedTextFieldDefaults.colors(
+                            focusedBorderColor = WaColors.Primary,
+                            unfocusedBorderColor = Color.Transparent,
+                            focusedContainerColor = WaColors.InputBackground,
+                            unfocusedContainerColor = WaColors.InputBackground,
+                            focusedTextColor = WaColors.TextPrimary,
+                            unfocusedTextColor = WaColors.TextPrimary,
+                        ),
+                    )
+                    Text(
+                        text = "${25 - nameDraft.length} characters left (${nameDraft.length}/25)",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = WaColors.TextMuted,
+                    )
+                }
             },
             confirmButton = {
                 TextButton(
@@ -718,26 +728,53 @@ fun ProfileAndSettingsScreen(
 
     // Edit About Bio Dialog
     if (showEditBioDialog) {
+        val aboutPresets = remember {
+            listOf("Available", "Busy", "At work", "In a meeting", "At the gym", "Sleeping", "Urgent calls only")
+        }
         AlertDialog(
             onDismissRequest = { showEditBioDialog = false },
             containerColor = WaColors.SurfaceElevated,
             titleContentColor = WaColors.TextPrimary,
-            title = { Text("Edit About") },
+            title = { Text("About") },
             text = {
-                OutlinedTextField(
-                    value = bioDraft,
-                    onValueChange = { bioDraft = it },
-                    maxLines = 4,
-                    shape = RoundedCornerShape(WaShapes.InputRadius),
-                    colors = OutlinedTextFieldDefaults.colors(
-                        focusedBorderColor = WaColors.Primary,
-                        unfocusedBorderColor = Color.Transparent,
-                        focusedContainerColor = WaColors.InputBackground,
-                        unfocusedContainerColor = WaColors.InputBackground,
-                        focusedTextColor = WaColors.TextPrimary,
-                        unfocusedTextColor = WaColors.TextPrimary,
-                    ),
-                )
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    OutlinedTextField(
+                        value = bioDraft,
+                        onValueChange = { if (it.length <= 139) bioDraft = it },
+                        maxLines = 4,
+                        shape = RoundedCornerShape(WaShapes.InputRadius),
+                        colors = OutlinedTextFieldDefaults.colors(
+                            focusedBorderColor = WaColors.Primary,
+                            unfocusedBorderColor = Color.Transparent,
+                            focusedContainerColor = WaColors.InputBackground,
+                            unfocusedContainerColor = WaColors.InputBackground,
+                            focusedTextColor = WaColors.TextPrimary,
+                            unfocusedTextColor = WaColors.TextPrimary,
+                        ),
+                    )
+                    Text(
+                        text = "${bioDraft.length}/139",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = WaColors.TextMuted,
+                    )
+                    Text(
+                        text = "Select About",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = WaColors.TextSecondary,
+                    )
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        aboutPresets.forEach { preset ->
+                            WaFilterChip(
+                                label = preset,
+                                selected = bioDraft.trim() == preset,
+                                onClick = { bioDraft = preset },
+                            )
+                        }
+                    }
+                }
             },
             confirmButton = {
                 TextButton(

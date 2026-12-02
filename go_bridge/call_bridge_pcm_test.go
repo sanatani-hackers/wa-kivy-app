@@ -173,3 +173,128 @@ func TestLiveVideoSourceFraming(t *testing.T) {
 		t.Fatalf("second Close error: %v", err)
 	}
 }
+
+type fixedTestAudioSource struct {
+	val    float32
+	rem    int
+	closed bool
+}
+
+func (f *fixedTestAudioSource) ReadFrame() ([]float32, error) {
+	if f.closed || f.rem <= 0 {
+		return nil, io.EOF
+	}
+	f.rem--
+	buf := make([]float32, meowcaller.FrameSamples)
+	for i := range buf {
+		buf[i] = f.val
+	}
+	return buf, nil
+}
+
+func (f *fixedTestAudioSource) Close() error {
+	f.closed = true
+	return nil
+}
+
+func TestCallAudioMixerAndRemoteStreams(t *testing.T) {
+	mixer := newCallAudioMixer()
+	defer func() { _ = mixer.Close() }()
+
+	mic := &fixedTestAudioSource{val: 0.25, rem: 10}
+	media := &fixedTestAudioSource{val: 0.50, rem: 2}
+	mixer.SetMicSource(mic)
+	finished := make(chan struct{}, 1)
+	mixer.SetMediaSource(media, 1, func() { finished <- struct{}{} })
+
+	// SetMediaSource auto-switched "mic" -> "media"
+	mode, _, _, _ := mixer.Snapshot()
+	if mode != "media" {
+		t.Fatalf("expected auto-switch to media, got %s", mode)
+	}
+
+	// Mix mode with gains: mic=100%, media=50% => 0.25*1 + 0.5*0.5 = 0.50
+	mixer.Configure("mix", 100, 50, false)
+	frame1, err := mixer.ReadFrame()
+	if err != nil || len(frame1) != meowcaller.FrameSamples {
+		t.Fatalf("mix frame1 err=%v len=%d", err, len(frame1))
+	}
+	if math.Abs(float64(frame1[0]-0.50)) > 1e-4 {
+		t.Fatalf("expected mixed 0.50, got %f", frame1[0])
+	}
+
+	// Mute mic: only media*0.5 = 0.25
+	mixer.Configure("mix", 100, 50, true)
+	frame2, err := mixer.ReadFrame()
+	if err != nil || math.Abs(float64(frame2[0]-0.25)) > 1e-4 {
+		t.Fatalf("expected muted mic mix 0.25, got %f (err=%v)", frame2[0], err)
+	}
+
+	// Media EOF on next read: must fire callback without stopping mic
+	mixer.Configure("mix", 100, 100, false)
+	_, err = mixer.ReadFrame()
+	if err != nil {
+		t.Fatalf("mixer must stay alive after media EOF, got err=%v", err)
+	}
+	select {
+	case <-finished:
+	case <-time.After(1 * time.Second):
+		t.Fatal("expected media finish callback")
+	}
+
+	// Mic continues flowing seamlessly
+	frame4, err := mixer.ReadFrame()
+	if err != nil || math.Abs(float64(frame4[0]-0.25)) > 1e-4 {
+		t.Fatalf("expected mic 0.25 after media end, got %f (err=%v)", frame4[0], err)
+	}
+
+	// Test liveRemoteAudioStream & liveRemoteVideoStream loopback
+	ra, err := newLiveRemoteAudioStream()
+	if err != nil {
+		t.Fatalf("newLiveRemoteAudioStream failed: %v", err)
+	}
+	defer func() { _ = ra.Close() }()
+	rConn, err := net.DialTimeout("tcp", "127.0.0.1:"+strconv.Itoa(ra.port), 2*time.Second)
+	if err != nil {
+		t.Fatalf("dial remote audio: %v", err)
+	}
+	defer func() { _ = rConn.Close() }()
+	pcmIn := make([]float32, meowcaller.FrameSamples)
+	pcmIn[0] = 0.5
+	ra.Push(pcmIn)
+	pcmOut := make([]byte, livePCMFrameBytes)
+	_ = rConn.SetReadDeadline(time.Now().Add(2 * time.Second))
+	if _, err := io.ReadFull(rConn, pcmOut); err != nil {
+		t.Fatalf("read remote audio: %v", err)
+	}
+	sample0 := int16(binary.LittleEndian.Uint16(pcmOut[:2]))
+	if sample0 < 16000 || sample0 > 16500 {
+		t.Fatalf("unexpected remote audio sample0: %d", sample0)
+	}
+
+	rv, err := newLiveRemoteVideoStream()
+	if err != nil {
+		t.Fatalf("newLiveRemoteVideoStream failed: %v", err)
+	}
+	defer func() { _ = rv.Close() }()
+	vConn, err := net.DialTimeout("tcp", "127.0.0.1:"+strconv.Itoa(rv.port), 2*time.Second)
+	if err != nil {
+		t.Fatalf("dial remote video: %v", err)
+	}
+	defer func() { _ = vConn.Close() }()
+	auSample := []byte{0x00, 0x00, 0x00, 0x01, 0x65, 0x11, 0x22}
+	rv.Push(auSample)
+	var hdr [4]byte
+	_ = vConn.SetReadDeadline(time.Now().Add(2 * time.Second))
+	if _, err := io.ReadFull(vConn, hdr[:]); err != nil {
+		t.Fatalf("read video hdr: %v", err)
+	}
+	gotLen := binary.BigEndian.Uint32(hdr[:])
+	gotAU := make([]byte, gotLen)
+	if _, err := io.ReadFull(vConn, gotAU); err != nil {
+		t.Fatalf("read video payload: %v", err)
+	}
+	if !bytes.Equal(gotAU, auSample) {
+		t.Fatalf("remote video AU mismatch")
+	}
+}

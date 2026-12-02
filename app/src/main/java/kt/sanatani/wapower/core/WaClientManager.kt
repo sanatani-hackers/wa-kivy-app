@@ -66,6 +66,7 @@ data class WaUiState(
     val contactCount: Int = 0,
     val ghostConfig: GhostConfig = GhostConfig(),
     val appDndEnabled: Boolean = false,
+    val manuallyStopped: Boolean = false,
     val logs: List<String> = emptyList(),
     val lastError: String? = null,
 )
@@ -193,6 +194,7 @@ object WaClientManager {
             _state.update {
                 it.copy(
                     phase = ConnectionPhase.CONNECTING,
+                    manuallyStopped = false,
                     qrCode = null,
                     pairingCode = null,
                     pairingError = null,
@@ -259,6 +261,7 @@ object WaClientManager {
             _state.update {
                 it.copy(
                     phase = ConnectionPhase.STOPPED,
+                    manuallyStopped = true,
                     qrCode = null,
                     pairingCode = null,
                     pairingBusy = false,

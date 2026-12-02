@@ -2,6 +2,21 @@
 
 All notable changes to **WA power** (`kt.sanatani.wapower`) are documented here following [VERSIONING.md](../VERSIONING.md).
 
+## [0.7.0] - 2026-12-02 (versionCode 8)
+### Added
+- **2-Way Live Call Audio/Video Engine (`libneonize.so` + `CallHardwareEngine` + `ActiveCallOverlay`):**
+  - Added bidirectional caller audio (`AudioRecord` w/ AEC+NS capture -> `CallStartMicStream` + `AudioTrack` playback <- `CallStartRemoteAudioStream` with `MODE_IN_COMMUNICATION` earpiece/speaker routing).
+  - Added live caller camera + remote H.264 video (`Camera2` H.264 `MediaCodec` encoder -> `CallStartCameraVideoStream` + `MediaCodec` H.264 decoder <- `CallStartRemoteVideoStream` rendered to full-screen `SurfaceView` with `setZOrderMediaOverlay(true)` local PiP preview and camera flip).
+  - Built a unified Go-side **Call Audio Mixer** (`CallSetAudioMix` across `Mic only | Media only | Mic + Media` with `0–150%` Mic and Media gain sliders) plus **strict exclusive video lock** (camera locks automatically while video media plays; stopping video stops both video and its audio).
+  - Upgraded `CallsScreen` with `All | Missed | Incoming | Outgoing` filter chips, `↙/↗` directional call indicators, resolved contact avatars/names, callback buttons, and live mixer controls, plus a full-screen minimizable `ActiveCallOverlay`.
+- **Rich Grouped Notifications (`WaNotificationHelper` + `WaNotificationReceiver`):**
+  - Posted grouped Android `MessagingStyle` notifications (`Direct Messages`, `Group Messages`, and `Protected Alerts`) with circular contact avatar icons, `Direct Reply` (`RemoteInput`), and `Mark as read`, automatically opening the tapped conversation in `MainActivity`.
+  - Enforced strict **Hidden Vault privacy** on notifications (`"New hidden message"`, zero sender/body leak).
+
+### Fixed
+- **Clean Stop Lifecycle (`WaForegroundService` + `WaClientManager`):** Fixed race where tapping Stop briefly stopped the bot before the notification collector resurrected `"Engine idle"`; Stop now marks `manuallyStopped = true`, cancels the status collector, removes the foreground notification, and cleanly stops the service.
+- **Linked Companion About Error (`ProfileAndSettingsScreen` + `WaRepository`):** Explained WhatsApp's `404` companion restriction on `SetStatusMessage` clearly instead of raw server errors, and added `25`-char name counter, `139`-char About counter, and standard WhatsApp About preset chips.
+
 ## [0.6.1] - 2026-12-02 (versionCode 7)
 ### Changed
 - **WhatsApp Visual Parity Polish (`AMOLED #000000 + Warm Gold #E5C17B`):**

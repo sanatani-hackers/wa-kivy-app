@@ -8,6 +8,7 @@ import android.content.Context
 import android.content.Intent
 import android.net.Uri
 import android.os.Build
+import android.view.Surface
 import androidx.core.app.NotificationCompat
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -47,6 +48,12 @@ enum class VideoQuality(val label: String, val maxHeight: Int) {
     Q480P("480p", 480),
 }
 
+enum class CallAudioMixMode(val wire: String, val label: String) {
+    MIC_ONLY("mic", "Mic only"),
+    MEDIA_ONLY("media", "Media only"),
+    MIC_AND_MEDIA("mix", "Mic + Media"),
+}
+
 data class ActiveCallInfo(
     val callId: String,
     val peer: String,
@@ -59,6 +66,8 @@ data class ActiveCallInfo(
     val recordingAudio: Boolean = false,
     val recordingVideo: Boolean = false,
     val videoActive: Boolean = false,
+    val videoMediaActive: Boolean = false,
+    val cameraActive: Boolean = false,
     val startedAtSec: Long = System.currentTimeMillis() / 1000L,
 )
 
@@ -79,6 +88,13 @@ data class CallDeckState(
     val bufferProfile: BufferProfile = BufferProfile.NORMAL,
     val videoQuality: VideoQuality = VideoQuality.Q480P,
     val loopTrack: Boolean = false,
+    val audioMixMode: CallAudioMixMode = CallAudioMixMode.MIC_ONLY,
+    val micGainPct: Int = 100,
+    val mediaGainPct: Int = 100,
+    val micMuted: Boolean = false,
+    val speakerOn: Boolean = false,
+    val frontCamera: Boolean = true,
+    val remoteVideoPort: Int = 0,
     val statusNote: String = "",
 )
 
@@ -95,7 +111,11 @@ class CallController(
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val yt = YouTubeInnerTube()
     private val callGuard = CallGuardEngine()
+    private val hwEngine = CallHardwareEngine(appContext, onLog)
     private val activeStreams = ConcurrentHashMap<String, Job>()
+    private val startedHardwareCalls = ConcurrentHashMap.newKeySet<String>()
+    @Volatile private var attachedRemoteSurface: Surface? = null
+    @Volatile private var attachedCameraPreviewSurface: Surface? = null
 
     private val _deckState = MutableStateFlow(CallDeckState())
     val deckState: StateFlow<CallDeckState> = _deckState.asStateFlow()
@@ -301,9 +321,161 @@ class CallController(
     fun stopMedia(callId: String) {
         scope.launch {
             activeStreams.remove(callId)?.cancel()
-            NeonizeBridge.callStopAudio(sessionUuid, callId)
             NeonizeBridge.callStopVideoStream(sessionUuid, callId)
-            updateCall(callId) { it.copy(audioState = "idle", nowPlaying = "") }
+            NeonizeBridge.callStopAudio(sessionUuid, callId)
+            val nextMode = if (_deckState.value.audioMixMode == CallAudioMixMode.MEDIA_ONLY) {
+                CallAudioMixMode.MIC_ONLY
+            } else {
+                _deckState.value.audioMixMode
+            }
+            _deckState.update { it.copy(audioMixMode = nextMode, streamingBusy = false) }
+            applyMixToNative(callId)
+            updateCall(callId) {
+                it.copy(audioState = "idle", nowPlaying = "", videoMediaActive = false)
+            }
+        }
+    }
+
+    fun setAudioMixMode(callId: String, mode: CallAudioMixMode) {
+        _deckState.update { it.copy(audioMixMode = mode) }
+        scope.launch { applyMixToNative(callId) }
+    }
+
+    fun setMicGain(callId: String, pct: Int) {
+        val clamped = pct.coerceIn(0, 150)
+        _deckState.update { it.copy(micGainPct = clamped) }
+        scope.launch { applyMixToNative(callId) }
+    }
+
+    fun setMediaGain(callId: String, pct: Int) {
+        val clamped = pct.coerceIn(0, 150)
+        _deckState.update { it.copy(mediaGainPct = clamped) }
+        scope.launch { applyMixToNative(callId) }
+    }
+
+    fun toggleMicMute(callId: String) {
+        val next = !_deckState.value.micMuted
+        _deckState.update { it.copy(micMuted = next) }
+        scope.launch { applyMixToNative(callId) }
+    }
+
+    fun toggleSpeakerphone() {
+        val next = !_deckState.value.speakerOn
+        _deckState.update { it.copy(speakerOn = next) }
+        hwEngine.setSpeakerphone(next)
+    }
+
+    fun attachRemoteVideoSurface(surface: Surface) {
+        attachedRemoteSurface = surface
+        val port = _deckState.value.remoteVideoPort
+        if (port > 0 && surface.isValid) {
+            hwEngine.startRemoteVideoPlayback(port, surface)
+        }
+    }
+
+    fun detachRemoteVideoSurface() {
+        attachedRemoteSurface = null
+        hwEngine.stopRemoteVideo()
+    }
+
+    fun attachCameraPreviewSurface(surface: Surface?) {
+        attachedCameraPreviewSurface = surface
+    }
+
+    fun toggleCameraInCall(callId: String) {
+        val current = _deckState.value.activeCalls.firstOrNull { it.callId == callId } ?: return
+        if (current.videoMediaActive) {
+            _deckState.update { it.copy(statusNote = "Camera locked while video playback is active") }
+            return
+        }
+        scope.launch {
+            if (current.cameraActive) {
+                hwEngine.stopCameraStream()
+                NeonizeBridge.callStopCameraVideoStream(sessionUuid, callId)
+                updateCall(callId) { it.copy(cameraActive = false, videoActive = false) }
+            } else {
+                startCameraInternal(callId)
+            }
+        }
+    }
+
+    fun flipCamera(callId: String) {
+        val current = _deckState.value.activeCalls.firstOrNull { it.callId == callId } ?: return
+        val nextFront = !_deckState.value.frontCamera
+        _deckState.update { it.copy(frontCamera = nextFront) }
+        if (current.cameraActive && !current.videoMediaActive) {
+            scope.launch { startCameraInternal(callId) }
+        }
+    }
+
+    private suspend fun startCameraInternal(callId: String) {
+        val obj = runCatching {
+            JSONObject(NeonizeBridge.callStartCameraVideoStream(sessionUuid, callId, fps = 20))
+        }.getOrNull()
+        val port = obj?.optInt("port", 0) ?: 0
+        if (obj?.optBoolean("ok") == true && port > 0) {
+            val started = hwEngine.startCameraStream(
+                port = port,
+                frontCamera = _deckState.value.frontCamera,
+                previewSurface = attachedCameraPreviewSurface,
+            )
+            if (started) {
+                updateCall(callId) { it.copy(cameraActive = true, videoActive = true) }
+            } else {
+                NeonizeBridge.callStopCameraVideoStream(sessionUuid, callId)
+                _deckState.update { it.copy(statusNote = "Camera permission needed for video") }
+            }
+        } else {
+            _deckState.update {
+                it.copy(statusNote = obj?.optString("error", "Camera failed") ?: "Camera failed")
+            }
+        }
+    }
+
+    private fun applyMixToNative(callId: String) {
+        if (callId.isBlank()) return
+        val s = _deckState.value
+        NeonizeBridge.callSetAudioMix(
+            uuid = sessionUuid,
+            callId = callId,
+            mode = s.audioMixMode.wire,
+            micGainPct = s.micGainPct,
+            mediaGainPct = s.mediaGainPct,
+            micMuted = s.micMuted,
+        )
+    }
+
+    private suspend fun startHardwareForActiveCall(callId: String, isVideo: Boolean) {
+        if (!startedHardwareCalls.add(callId)) return
+        val raObj = runCatching {
+            JSONObject(NeonizeBridge.callStartRemoteAudioStream(sessionUuid, callId))
+        }.getOrNull()
+        val raPort = raObj?.optInt("port", 0) ?: 0
+        if (raPort > 0) {
+            hwEngine.startRemoteAudioPlayback(raPort)
+            hwEngine.setSpeakerphone(_deckState.value.speakerOn)
+        }
+
+        val micObj = runCatching {
+            JSONObject(NeonizeBridge.callStartMicStream(sessionUuid, callId))
+        }.getOrNull()
+        val micPort = micObj?.optInt("port", 0) ?: 0
+        if (micPort > 0) {
+            hwEngine.startMicCapture(micPort)
+        }
+        applyMixToNative(callId)
+
+        if (isVideo) {
+            val rvObj = runCatching {
+                JSONObject(NeonizeBridge.callStartRemoteVideoStream(sessionUuid, callId))
+            }.getOrNull()
+            val rvPort = rvObj?.optInt("port", 0) ?: 0
+            if (rvPort > 0) {
+                _deckState.update { it.copy(remoteVideoPort = rvPort) }
+                attachedRemoteSurface?.let { surf ->
+                    if (surf.isValid) hwEngine.startRemoteVideoPlayback(rvPort, surf)
+                }
+            }
         }
     }
 
@@ -409,12 +581,21 @@ class CallController(
                     if (port <= 0) throw IllegalStateException("Invalid PCM socket port")
 
                     WaMediaTranscoder.clearStreamState(port)
-                    updateCall(callId) { it.copy(audioState = "playing", nowPlaying = resolved.title) }
+                    val nextMode = if (_deckState.value.audioMixMode == CallAudioMixMode.MIC_ONLY) {
+                        CallAudioMixMode.MEDIA_ONLY
+                    } else {
+                        _deckState.value.audioMixMode
+                    }
                     _deckState.update {
                         it.copy(
                             streamingBusy = false,
+                            audioMixMode = nextMode,
                             statusNote = "Live audio: ${resolved.title} (${resolved.client})",
                         )
+                    }
+                    applyMixToNative(callId)
+                    updateCall(callId) {
+                        it.copy(audioState = "playing", nowPlaying = resolved.title, videoMediaActive = false)
                     }
 
                     val err = withContext(Dispatchers.IO) {
@@ -452,6 +633,8 @@ class CallController(
         activeStreams.remove(callId)?.cancel()
 
         val job = scope.launch {
+            hwEngine.stopCameraStream()
+            updateCall(callId) { it.copy(cameraActive = false, videoMediaActive = true) }
             _deckState.update { it.copy(streamingBusy = true, statusNote = "Resolving YouTube video...") }
             try {
                 for (attempt in 0..1) {
@@ -475,11 +658,25 @@ class CallController(
 
                     WaMediaTranscoder.clearStreamState(audioPort)
                     WaMediaTranscoder.clearStreamState(videoPort)
-                    updateCall(callId) { it.copy(audioState = "playing", nowPlaying = "${resolved.title} (${resolved.qualityLabel})") }
+                    val nextMode = if (_deckState.value.audioMixMode == CallAudioMixMode.MIC_ONLY) {
+                        CallAudioMixMode.MEDIA_ONLY
+                    } else {
+                        _deckState.value.audioMixMode
+                    }
                     _deckState.update {
                         it.copy(
                             streamingBusy = false,
+                            audioMixMode = nextMode,
                             statusNote = "Live ${resolved.qualityLabel}: ${resolved.title}",
+                        )
+                    }
+                    applyMixToNative(callId)
+                    updateCall(callId) {
+                        it.copy(
+                            audioState = "playing",
+                            nowPlaying = "${resolved.title} (${resolved.qualityLabel})",
+                            videoMediaActive = true,
+                            cameraActive = false,
                         )
                     }
 
@@ -538,8 +735,11 @@ class CallController(
 
                 val wavFile = File(trackDir, "${rawFile.nameWithoutExtension}.wav")
                 val audioErr = WaMediaTranscoder.extractAudioToWav16k(rawFile.absolutePath, wavFile.absolutePath)
+                val isVid = isVideoMedia(mimeType, cleanName)
 
-                if (isVideoMedia(mimeType, cleanName)) {
+                if (isVid) {
+                    hwEngine.stopCameraStream()
+                    updateCall(targetCallId) { it.copy(cameraActive = false, videoMediaActive = true) }
                     val h264File = File(trackDir, "${rawFile.nameWithoutExtension}.h264")
                     val vidErr = WaMediaTranscoder.transcodeVideoToH264(
                         rawFile.absolutePath,
@@ -570,9 +770,25 @@ class CallController(
                     val obj = JSONObject(resRaw)
                     if (!obj.optBoolean("ok")) error(obj.optString("error", "CallPlayAudio failed"))
                 }
-                updateCall(targetCallId) { it.copy(audioState = "playing", nowPlaying = cleanName) }
-                _deckState.update { it.copy(streamingBusy = false, statusNote = "Playing local: $cleanName") }
+                val nextMode = if (_deckState.value.audioMixMode == CallAudioMixMode.MIC_ONLY) {
+                    CallAudioMixMode.MEDIA_ONLY
+                } else {
+                    _deckState.value.audioMixMode
+                }
+                _deckState.update {
+                    it.copy(streamingBusy = false, audioMixMode = nextMode, statusNote = "Playing local: $cleanName")
+                }
+                applyMixToNative(targetCallId)
+                updateCall(targetCallId) {
+                    it.copy(
+                        audioState = "playing",
+                        nowPlaying = cleanName,
+                        videoMediaActive = isVid,
+                        cameraActive = if (isVid) false else it.cameraActive,
+                    )
+                }
             }.onFailure { err ->
+                updateCall(targetCallId) { it.copy(videoMediaActive = false) }
                 _deckState.update { it.copy(streamingBusy = false, statusNote = err.message ?: "Local play failed") }
                 onLog("Local media failed: ${err.message}")
             }
@@ -618,6 +834,7 @@ class CallController(
             "ready", "peer_accept" -> {
                 dismissIncomingNotification()
                 updateCall(cid) { it.copy(phase = "active") }
+                scope.launch { startHardwareForActiveCall(cid, isVideo) }
                 db.callLogDao().upsert(
                     CallLogEntity(
                         callId = cid,
@@ -633,6 +850,9 @@ class CallController(
             "state" -> {
                 if (evt.phase.isNotBlank()) {
                     updateCall(cid) { it.copy(phase = evt.phase) }
+                    if (evt.phase == "active") {
+                        scope.launch { startHardwareForActiveCall(cid, isVideo) }
+                    }
                 }
             }
 
@@ -640,7 +860,19 @@ class CallController(
                 updateCall(cid) { it.copy(audioState = "idle") }
                 if (_deckState.value.queue.isNotEmpty()) {
                     skipNext(cid)
+                } else if (_deckState.value.audioMixMode == CallAudioMixMode.MEDIA_ONLY) {
+                    _deckState.update { it.copy(audioMixMode = CallAudioMixMode.MIC_ONLY) }
+                    applyMixToNative(cid)
                 }
+            }
+
+            "video_finish" -> {
+                NeonizeBridge.callStopAudio(sessionUuid, cid)
+                updateCall(cid) { it.copy(videoMediaActive = false, audioState = "idle", nowPlaying = "") }
+                if (_deckState.value.audioMixMode == CallAudioMixMode.MEDIA_ONLY) {
+                    _deckState.update { it.copy(audioMixMode = CallAudioMixMode.MIC_ONLY) }
+                }
+                applyMixToNative(cid)
             }
 
             "audio_error", "video_error" -> {
@@ -651,6 +883,7 @@ class CallController(
 
             "end" -> {
                 dismissIncomingNotification()
+                startedHardwareCalls.remove(cid)
                 activeStreams.remove(cid)?.cancel()
                 val existing = _deckState.value.activeCalls.firstOrNull { it.callId == cid }
                 val started = existing?.startedAtSec ?: nowSec
@@ -674,9 +907,15 @@ class CallController(
                 )
                 _deckState.update { cur ->
                     val remaining = cur.activeCalls.filterNot { it.callId == cid }
+                    if (remaining.isEmpty()) {
+                        hwEngine.stopAll()
+                    }
                     cur.copy(
                         activeCalls = remaining,
                         selectedCallId = if (cur.selectedCallId == cid) remaining.firstOrNull()?.callId else cur.selectedCallId,
+                        remoteVideoPort = if (remaining.isEmpty()) 0 else cur.remoteVideoPort,
+                        micMuted = if (remaining.isEmpty()) false else cur.micMuted,
+                        speakerOn = if (remaining.isEmpty()) false else cur.speakerOn,
                     )
                 }
                 onLog("Call ended ($cid): $reason")
@@ -821,7 +1060,7 @@ class CallController(
 
     companion object {
         private const val CALL_CHANNEL_ID = "wa_power_calls_v2"
-        private const val CALL_NOTIF_ID = 2002
+        private const val CALL_NOTIF_ID = 1002
         private val VIDEO_EXTS = setOf("mp4", "mkv", "mov", "webm", "3gp", "avi", "m4v")
 
         internal fun isVideoMedia(mimeType: String, displayName: String): Boolean {

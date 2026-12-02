@@ -23,12 +23,22 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.CallMade
+import androidx.compose.material.icons.automirrored.rounded.CallMissed
+import androidx.compose.material.icons.automirrored.rounded.CallReceived
+import androidx.compose.material.icons.automirrored.rounded.VolumeUp
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.AudioFile
 import androidx.compose.material.icons.rounded.Call
 import androidx.compose.material.icons.rounded.CallEnd
 import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.FlipCameraAndroid
+import androidx.compose.material.icons.rounded.Hearing
+import androidx.compose.material.icons.rounded.Lock
+import androidx.compose.material.icons.rounded.Mic
+import androidx.compose.material.icons.rounded.MicOff
 import androidx.compose.material.icons.rounded.MusicNote
+import androidx.compose.material.icons.rounded.OpenInFull
 import androidx.compose.material.icons.rounded.Pause
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Search
@@ -41,11 +51,15 @@ import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Slider
+import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
@@ -58,9 +72,14 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import kt.sanatani.wapower.calls.ActiveCallInfo
 import kt.sanatani.wapower.calls.BufferProfile
+import kt.sanatani.wapower.calls.CallAudioMixMode
 import kt.sanatani.wapower.calls.CallDeckState
 import kt.sanatani.wapower.calls.VideoQuality
+import kt.sanatani.wapower.core.WaDisplayFormatter
 import kt.sanatani.wapower.db.CallLogEntity
+import kt.sanatani.wapower.db.ContactEntity
+import kt.sanatani.wapower.db.normalizeJid
+import kotlin.math.roundToInt
 import kt.sanatani.wapower.ui.components.WaAvatar
 import kt.sanatani.wapower.ui.components.WaFilterChip
 import kt.sanatani.wapower.ui.components.WaPrimaryButton
@@ -82,9 +101,11 @@ import kt.sanatani.wapower.ui.theme.WaShapes
 fun CallsScreen(
     deck: CallDeckState,
     callHistory: List<CallLogEntity>,
+    contacts: List<ContactEntity> = emptyList(),
     selfName: String = "",
     selfAvatar: String = "",
     onOpenProfileSettings: () -> Unit = {},
+    onOpenActiveCallOverlay: (String) -> Unit = {},
     onPlaceCall: (target: String, isVideo: Boolean) -> Unit,
     onAnswerCall: (callId: String) -> Unit,
     onAnswerWithMusic: (callId: String) -> Unit = {},
@@ -107,13 +128,33 @@ fun CallsScreen(
     onToggleRecordVideo: (callId: String) -> Unit = {},
     onSendCallReaction: (callId: String, emoji: String) -> Unit = { _, _ -> },
     onToggleVideoInCall: (callId: String) -> Unit = {},
+    onSetMixMode: (String, CallAudioMixMode) -> Unit = { _, _ -> },
+    onSetMicGain: (String, Int) -> Unit = { _, _ -> },
+    onSetMediaGain: (String, Int) -> Unit = { _, _ -> },
+    onToggleMute: (String) -> Unit = {},
+    onToggleSpeaker: () -> Unit = {},
+    onFlipCamera: (String) -> Unit = {},
 ) {
     val context = LocalContext.current
     var dialTarget by rememberSaveable { mutableStateOf("") }
     var ytInput by rememberSaveable { mutableStateOf("") }
+    var callFilter by rememberSaveable { mutableStateOf("All") }
 
     val selectedCall = deck.activeCalls.firstOrNull { it.callId == deck.selectedCallId }
         ?: deck.activeCalls.firstOrNull()
+    val contactByNormJid = remember(contacts) {
+        contacts.associateBy { normalizeJid(it.jid) }
+    }
+    val filteredHistory = remember(callHistory, callFilter) {
+        when (callFilter) {
+            "Missed" -> callHistory.filter {
+                it.status.lowercase() in setOf("missed", "rejected", "declined", "timeout", "failed", "busy")
+            }
+            "Incoming" -> callHistory.filter { it.direction == "in" }
+            "Outgoing" -> callHistory.filter { it.direction == "out" }
+            else -> callHistory
+        }
+    }
     val latestCallId by rememberUpdatedState(selectedCall?.callId.orEmpty())
 
     val localTrackPicker = rememberLauncherForActivityResult(
@@ -177,7 +218,9 @@ fun CallsScreen(
             items(deck.activeCalls, key = { "active_${it.callId}" }) { call ->
                 ActiveCallCard(
                     call = call,
+                    deck = deck,
                     modifier = Modifier.animateItem(),
+                    onOpenFullScreen = { onOpenActiveCallOverlay(call.callId) },
                     onAnswer = { onAnswerCall(call.callId) },
                     onAnswerWithMusic = { onAnswerWithMusic(call.callId) },
                     onDecline = { onDeclineCall(call.callId) },
@@ -190,6 +233,12 @@ fun CallsScreen(
                     onToggleRecVideo = { onToggleRecordVideo(call.callId) },
                     onReact = { emoji -> onSendCallReaction(call.callId, emoji) },
                     onToggleVideo = { onToggleVideoInCall(call.callId) },
+                    onSetMixMode = { mode -> onSetMixMode(call.callId, mode) },
+                    onSetMicGain = { pct -> onSetMicGain(call.callId, pct) },
+                    onSetMediaGain = { pct -> onSetMediaGain(call.callId, pct) },
+                    onToggleMute = { onToggleMute(call.callId) },
+                    onToggleSpeaker = onToggleSpeaker,
+                    onFlipCamera = { onFlipCamera(call.callId) },
                 )
             }
 
@@ -405,11 +454,43 @@ fun CallsScreen(
         // Call History
         item(key = "history_card") {
             WaSectionCard(title = "Recent calls", icon = Icons.Rounded.Call) {
-                if (callHistory.isEmpty()) {
-                    Text("No call logs yet", style = MaterialTheme.typography.bodyMedium, color = WaColors.TextMuted)
+                FlowRow(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    listOf("All", "Missed", "Incoming", "Outgoing").forEach { tab ->
+                        WaFilterChip(
+                            label = tab,
+                            selected = callFilter == tab,
+                            onClick = { callFilter = tab },
+                        )
+                    }
+                }
+                if (filteredHistory.isEmpty()) {
+                    Text(
+                        text = if (callFilter == "All") "No call logs yet" else "No $callFilter calls yet",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = WaColors.TextMuted,
+                    )
                 } else {
-                    callHistory.forEachIndexed { idx, log ->
-                        val peerLabel = log.peerJid.substringBefore('@').substringBefore(':').ifBlank { log.peerJid }
+                    filteredHistory.forEachIndexed { idx, log ->
+                        val normPeer = normalizeJid(log.peerJid)
+                        val contact = contactByNormJid[normPeer]
+                        val peerLabel = WaDisplayFormatter.resolveDisplayName(
+                            (contact?.fullName?.takeIf { it.isNotBlank() } ?: contact?.pushName).orEmpty(),
+                            log.peerJid,
+                        )
+                        val isMissed = log.status.lowercase() in setOf(
+                            "missed", "rejected", "declined", "timeout", "failed", "busy"
+                        )
+                        val arrowIcon = when {
+                            isMissed -> Icons.AutoMirrored.Rounded.CallMissed
+                            log.direction == "in" -> Icons.AutoMirrored.Rounded.CallReceived
+                            else -> Icons.AutoMirrored.Rounded.CallMade
+                        }
+                        val arrowTint = if (isMissed) WaColors.Danger else WaColors.Success
+                        val dirArrowText = if (log.direction == "in") "↙" else "↗"
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
@@ -417,31 +498,49 @@ fun CallsScreen(
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(12.dp),
                         ) {
-                            WaAvatar(name = peerLabel, avatarPath = "", size = 38.dp)
+                            WaAvatar(
+                                name = peerLabel,
+                                avatarPath = contact?.avatarPath.orEmpty(),
+                                size = 40.dp,
+                            )
                             Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                                 Text(
                                     text = peerLabel,
                                     style = MaterialTheme.typography.titleMedium,
-                                    color = WaColors.TextPrimary,
+                                    color = if (isMissed) WaColors.Danger else WaColors.TextPrimary,
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis,
                                 )
-                                Text(
-                                    text = "${log.direction} • ${if (log.isVideo) "video" else "voice"} • ${log.status}",
-                                    style = MaterialTheme.typography.bodyMedium,
-                                    color = WaColors.TextSecondary,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis,
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                                ) {
+                                    Icon(
+                                        imageVector = arrowIcon,
+                                        contentDescription = null,
+                                        tint = arrowTint,
+                                        modifier = Modifier.size(14.dp),
+                                    )
+                                    Text(
+                                        text = "$dirArrowText ${if (isMissed) "Missed" else if (log.direction == "in") "Incoming" else "Outgoing"} • ${formatShortTime(log.startedAt)}",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = WaColors.TextSecondary,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                }
+                            }
+                            IconButton(onClick = { onPlaceCall(log.peerJid, log.isVideo) }) {
+                                Icon(
+                                    imageVector = if (log.isVideo) Icons.Rounded.Videocam else Icons.Rounded.Call,
+                                    contentDescription = if (log.isVideo) "Video call back" else "Voice call back",
+                                    tint = WaColors.Primary,
+                                    modifier = Modifier.size(20.dp),
                                 )
                             }
-                            Text(
-                                text = formatShortTime(log.startedAt),
-                                style = MaterialTheme.typography.labelMedium,
-                                color = WaColors.TextMuted,
-                            )
                         }
-                        if (idx < callHistory.lastIndex) {
-                            HorizontalDivider(color = WaColors.Divider, modifier = Modifier.padding(start = 50.dp))
+                        if (idx < filteredHistory.lastIndex) {
+                            HorizontalDivider(color = WaColors.Divider, modifier = Modifier.padding(start = 52.dp))
                         }
                     }
                 }
@@ -451,10 +550,13 @@ fun CallsScreen(
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun ActiveCallCard(
     call: ActiveCallInfo,
+    deck: CallDeckState,
     modifier: Modifier = Modifier,
+    onOpenFullScreen: () -> Unit,
     onAnswer: () -> Unit,
     onAnswerWithMusic: () -> Unit,
     onDecline: () -> Unit,
@@ -467,6 +569,12 @@ private fun ActiveCallCard(
     onToggleRecVideo: () -> Unit,
     onReact: (String) -> Unit,
     onToggleVideo: () -> Unit,
+    onSetMixMode: (CallAudioMixMode) -> Unit,
+    onSetMicGain: (Int) -> Unit,
+    onSetMediaGain: (Int) -> Unit,
+    onToggleMute: () -> Unit,
+    onToggleSpeaker: () -> Unit,
+    onFlipCamera: () -> Unit,
 ) {
     WaSectionCard(
         title = call.peerDisplay.ifBlank { call.peer },
@@ -486,6 +594,10 @@ private fun ActiveCallCard(
                 overflow = TextOverflow.Ellipsis,
                 modifier = Modifier.weight(1f),
             )
+            TextButton(onClick = onOpenFullScreen) {
+                Icon(Icons.Rounded.OpenInFull, contentDescription = null, tint = WaColors.Primary, modifier = Modifier.size(16.dp))
+                Text(" Call UI", color = WaColors.Primary, style = MaterialTheme.typography.labelMedium)
+            }
             WaPulseDot(active = call.phase != "ended")
         }
 
@@ -598,12 +710,87 @@ private fun ActiveCallCard(
                     )
                 }
                 WaSecondaryButton(
-                    text = if (call.videoActive) "Cam Off" else "Cam On",
-                    textColor = if (call.videoActive) WaColors.Primary else WaColors.TextSecondary,
-                    borderColor = if (call.videoActive) WaColors.Primary else WaColors.CardBorder,
+                    text = when {
+                        call.videoMediaActive -> "Cam Locked"
+                        call.cameraActive -> "Cam Off"
+                        else -> "Cam On"
+                    },
+                    icon = if (call.videoMediaActive) Icons.Rounded.Lock else null,
+                    textColor = if (call.cameraActive || call.videoMediaActive) WaColors.Primary else WaColors.TextSecondary,
+                    borderColor = if (call.cameraActive || call.videoMediaActive) WaColors.Primary else WaColors.CardBorder,
                     onClick = onToggleVideo,
                     modifier = Modifier.weight(1f),
                 )
+            }
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(WaDimens.CompactGap),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                WaSecondaryButton(
+                    text = if (deck.micMuted) "Unmute" else "Mute",
+                    icon = if (deck.micMuted) Icons.Rounded.MicOff else Icons.Rounded.Mic,
+                    iconTint = if (deck.micMuted) WaColors.Danger else WaColors.TextPrimary,
+                    textColor = if (deck.micMuted) WaColors.Danger else WaColors.TextSecondary,
+                    onClick = onToggleMute,
+                    modifier = Modifier.weight(1f),
+                )
+                WaSecondaryButton(
+                    text = if (deck.speakerOn) "Speaker" else "Earpiece",
+                    icon = if (deck.speakerOn) Icons.AutoMirrored.Rounded.VolumeUp else Icons.Rounded.Hearing,
+                    iconTint = if (deck.speakerOn) WaColors.Primary else WaColors.TextSecondary,
+                    textColor = if (deck.speakerOn) WaColors.Primary else WaColors.TextSecondary,
+                    onClick = onToggleSpeaker,
+                    modifier = Modifier.weight(1f),
+                )
+                if (call.cameraActive && !call.videoMediaActive) {
+                    WaSecondaryButton(
+                        text = "Flip",
+                        icon = Icons.Rounded.FlipCameraAndroid,
+                        onClick = onFlipCamera,
+                        modifier = Modifier.weight(0.8f),
+                    )
+                }
+            }
+            FlowRow(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                verticalArrangement = Arrangement.spacedBy(4.dp),
+            ) {
+                CallAudioMixMode.entries.forEach { mode ->
+                    WaFilterChip(
+                        label = mode.label,
+                        selected = deck.audioMixMode == mode,
+                        onClick = { onSetMixMode(mode) },
+                    )
+                }
+            }
+            Column(modifier = Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                Text(
+                    text = "Mic gain: ${deck.micGainPct}% • Media gain: ${deck.mediaGainPct}%",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = WaColors.TextSecondary,
+                )
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Slider(
+                        value = deck.micGainPct.toFloat(),
+                        onValueChange = { onSetMicGain(it.roundToInt()) },
+                        valueRange = 0f..150f,
+                        modifier = Modifier.weight(1f),
+                        colors = SliderDefaults.colors(thumbColor = WaColors.Primary, activeTrackColor = WaColors.Primary),
+                    )
+                    Slider(
+                        value = deck.mediaGainPct.toFloat(),
+                        onValueChange = { onSetMediaGain(it.roundToInt()) },
+                        valueRange = 0f..150f,
+                        modifier = Modifier.weight(1f),
+                        colors = SliderDefaults.colors(thumbColor = WaColors.PrimaryLight, activeTrackColor = WaColors.PrimaryLight),
+                    )
+                }
             }
             Row(
                 modifier = Modifier.fillMaxWidth(),

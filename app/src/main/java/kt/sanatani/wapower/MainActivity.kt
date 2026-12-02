@@ -1,6 +1,7 @@
 package kt.sanatani.wapower
 
 import android.Manifest
+import android.content.Intent
 import android.content.pm.PackageManager
 import android.os.Build
 import android.os.Bundle
@@ -23,6 +24,7 @@ import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -41,6 +43,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Call
 import androidx.compose.material.icons.rounded.CallEnd
+import androidx.compose.material.icons.rounded.OpenInFull
 import androidx.compose.material.icons.rounded.Videocam
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
@@ -69,12 +72,14 @@ import kt.sanatani.wapower.calls.ActiveCallInfo
 import kt.sanatani.wapower.core.ConnectionPhase
 import kt.sanatani.wapower.core.WaClientManager
 import kt.sanatani.wapower.core.WaDisplayFormatter
+import kt.sanatani.wapower.core.WaNotificationHelper
 import kt.sanatani.wapower.db.normalizeJid
 import kt.sanatani.wapower.service.WaForegroundService
 import kt.sanatani.wapower.ui.components.MainTab
 import kt.sanatani.wapower.ui.components.WaBottomBar
 import kt.sanatani.wapower.ui.components.WaPrimaryButton
 import kt.sanatani.wapower.ui.components.WaSecondaryButton
+import kt.sanatani.wapower.ui.screens.ActiveCallOverlay
 import kt.sanatani.wapower.ui.screens.CallsScreen
 import kt.sanatani.wapower.ui.screens.ChatDetailScreen
 import kt.sanatani.wapower.ui.screens.ChatsScreen
@@ -91,9 +96,17 @@ import kt.sanatani.wapower.ui.theme.WaShapes
 
 class MainActivity : ComponentActivity() {
 
+    private var pendingNotifChatJid by mutableStateOf<String?>(null)
+
     private val requestNotifPermission = registerForActivityResult(
         ActivityResultContracts.RequestPermission()
     ) { /* Best-effort for foreground notification visibility */ }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        pendingNotifChatJid = intent.getStringExtra(WaNotificationHelper.EXTRA_OPEN_CHAT_JID)
+    }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -102,6 +115,7 @@ class MainActivity : ComponentActivity() {
             navigationBarStyle = SystemBarStyle.dark(android.graphics.Color.TRANSPARENT),
         )
         ensureNotificationPermission()
+        pendingNotifChatJid = intent?.getStringExtra(WaNotificationHelper.EXTRA_OPEN_CHAT_JID)
 
         setContent {
             WaPowerTheme {
@@ -143,12 +157,28 @@ class MainActivity : ComponentActivity() {
                 var showChatInfoForJid by rememberSaveable { mutableStateOf<String?>(null) }
                 var showProfileSettings by rememberSaveable { mutableStateOf(false) }
                 var showConnectionPage by rememberSaveable { mutableStateOf(false) }
+                var callMinimized by rememberSaveable { mutableStateOf(false) }
 
-                // Auto-start foreground engine if a saved session already exists and App DND is OFF
+                LaunchedEffect(pendingNotifChatJid) {
+                    val target = pendingNotifChatJid
+                    if (!target.isNullOrBlank()) {
+                        activeChatJid = target
+                        activeChatHighlightMsgId = null
+                        activeChatOpenSearch = false
+                        currentTab = MainTab.CHATS
+                        pendingNotifChatJid = null
+                    }
+                }
+                LaunchedEffect(activeChatJid) {
+                    repo.activeViewingChatJid = activeChatJid
+                }
+
+                // Auto-start foreground engine if a saved session already exists and App DND / manual Stop are OFF
                 LaunchedEffect(state.storedDevices.size, state.appDndEnabled) {
                     if (state.storedDevices.isNotEmpty() &&
                         state.phase == ConnectionPhase.STOPPED &&
-                        !state.appDndEnabled
+                        !state.appDndEnabled &&
+                        !state.manuallyStopped
                     ) {
                         WaForegroundService.start(this@MainActivity, forceNewDevice = false)
                     }
@@ -186,6 +216,13 @@ class MainActivity : ComponentActivity() {
                 val incomingCall = callDeck.activeCalls.firstOrNull {
                     it.direction == "in" && it.phase !in setOf("active", "ended")
                 }
+                val selectedActiveCall = callDeck.activeCalls.firstOrNull {
+                    it.callId == callDeck.selectedCallId
+                } ?: callDeck.activeCalls.firstOrNull()
+                LaunchedEffect(selectedActiveCall?.callId) {
+                    callMinimized = false
+                }
+                val overlayCall = incomingCall ?: selectedActiveCall?.takeIf { !callMinimized }
 
                 val rootKey = when {
                     !isPairedOrHasSession || showConnectionPage -> "connect"
@@ -258,6 +295,7 @@ class MainActivity : ComponentActivity() {
                                         WaForegroundService.start(this@MainActivity, forceNewDevice = forceNew)
                                     },
                                     onStopConnect = {
+                                        WaClientManager.stopEngine()
                                         WaForegroundService.stop(this@MainActivity)
                                     },
                                     onRequestPairCode = { phone ->
@@ -607,9 +645,11 @@ class MainActivity : ComponentActivity() {
                                                 MainTab.CALLS -> CallsScreen(
                                                     deck = callDeck,
                                                     callHistory = callHistory,
+                                                    contacts = contacts,
                                                     selfName = selfDisplayName,
                                                     selfAvatar = selfAvatarPath,
                                                     onOpenProfileSettings = { showProfileSettings = true },
+                                                    onOpenActiveCallOverlay = { callMinimized = false },
                                                     onPlaceCall = { target, isVideo -> callController.placeCall(target, isVideo) },
                                                     onAnswerCall = { cid -> callController.answerCall(cid) },
                                                     onAnswerWithMusic = { cid ->
@@ -635,6 +675,12 @@ class MainActivity : ComponentActivity() {
                                                     onToggleRecordVideo = { cid -> callController.toggleRecordVideo(cid) },
                                                     onSendCallReaction = { cid, emoji -> callController.sendCallReaction(cid, emoji) },
                                                     onToggleVideoInCall = { cid -> callController.toggleVideoInCall(cid) },
+                                                    onSetMixMode = { cid, m -> callController.setAudioMixMode(cid, m) },
+                                                    onSetMicGain = { cid, pct -> callController.setMicGain(cid, pct) },
+                                                    onSetMediaGain = { cid, pct -> callController.setMediaGain(cid, pct) },
+                                                    onToggleMute = { cid -> callController.toggleMicMute(cid) },
+                                                    onToggleSpeaker = { callController.toggleSpeakerphone() },
+                                                    onFlipCamera = { cid -> callController.flipCamera(cid) },
                                                 )
 
                                                 MainTab.TOOLS -> ToolsScreen(
@@ -663,29 +709,97 @@ class MainActivity : ComponentActivity() {
                     }
 
                     AnimatedVisibility(
-                        visible = incomingCall != null,
-                        enter = slideInVertically(tween(240)) { -it } + fadeIn(tween(220)),
+                        visible = selectedActiveCall != null && callMinimized && incomingCall == null,
+                        enter = slideInVertically(tween(220)) { -it } + fadeIn(tween(200)),
                         exit = slideOutVertically(tween(180)) { -it } + fadeOut(tween(160)),
                         modifier = Modifier
                             .align(Alignment.TopCenter)
                             .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Top + WindowInsetsSides.Horizontal))
-                            .padding(horizontal = WaDimens.ScreenHorizontal, vertical = 10.dp),
+                            .padding(horizontal = WaDimens.ScreenHorizontal, vertical = 8.dp),
                     ) {
-                        incomingCall?.let { call ->
-                            IncomingCallOverlayBanner(
+                        selectedActiveCall?.let { call ->
+                            Card(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clickable { callMinimized = false },
+                                colors = CardDefaults.cardColors(containerColor = WaColors.Primary),
+                                shape = RoundedCornerShape(WaShapes.ButtonRadius),
+                            ) {
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(horizontal = 14.dp, vertical = 10.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                ) {
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                        modifier = Modifier.weight(1f),
+                                    ) {
+                                        Icon(
+                                            imageVector = if (call.isVideo) Icons.Rounded.Videocam else Icons.Rounded.Call,
+                                            contentDescription = null,
+                                            tint = WaColors.ButtonText,
+                                            modifier = Modifier.size(18.dp),
+                                        )
+                                        Text(
+                                            text = "Tap to return to call • ${call.peerDisplay.ifBlank { call.peer }}",
+                                            style = MaterialTheme.typography.labelLarge,
+                                            color = WaColors.ButtonText,
+                                            maxLines = 1,
+                                        )
+                                    }
+                                    Icon(
+                                        imageVector = Icons.Rounded.OpenInFull,
+                                        contentDescription = "Expand call",
+                                        tint = WaColors.ButtonText,
+                                        modifier = Modifier.size(16.dp),
+                                    )
+                                }
+                            }
+                        }
+                    }
+
+                    AnimatedVisibility(
+                        visible = overlayCall != null,
+                        enter = fadeIn(tween(220)) + slideInVertically(tween(240)) { it / 6 },
+                        exit = fadeOut(tween(180)) + slideOutVertically(tween(180)) { it / 6 },
+                        modifier = Modifier.fillMaxSize(),
+                    ) {
+                        overlayCall?.let { call ->
+                            val peerContact = remember(contacts, call.peer) {
+                                val norm = normalizeJid(call.peer)
+                                contacts.firstOrNull { normalizeJid(it.jid) == norm }
+                            }
+                            val resolvedPeerName = WaDisplayFormatter.resolveDisplayName(
+                                peerContact?.fullName ?: peerContact?.pushName ?: call.peerDisplay,
+                                call.peer,
+                            )
+                            ActiveCallOverlay(
                                 call = call,
-                                modifier = Modifier.fillMaxWidth(),
-                                onOpenDeck = {
-                                    activeChatJid = null
-                                    showConnectionPage = false
-                                    currentTab = MainTab.CALLS
-                                },
+                                deck = callDeck,
+                                resolvedName = resolvedPeerName,
+                                resolvedAvatar = peerContact?.avatarPath.orEmpty(),
+                                onMinimize = { callMinimized = true },
                                 onAnswer = { callController.answerCall(call.callId) },
                                 onAnswerWithMusic = {
                                     val q = callDeck.queue.firstOrNull()?.queryOrUrl ?: "lofi hip hop beats"
                                     callController.answerCall(call.callId, withAutoMusicQuery = q)
                                 },
                                 onDecline = { callController.declineCall(call.callId) },
+                                onHangup = { callController.hangupCall(call.callId) },
+                                onToggleMute = { callController.toggleMicMute(call.callId) },
+                                onToggleSpeaker = { callController.toggleSpeakerphone() },
+                                onToggleCamera = { callController.toggleCameraInCall(call.callId) },
+                                onFlipCamera = { callController.flipCamera(call.callId) },
+                                onSetMixMode = { mode -> callController.setAudioMixMode(call.callId, mode) },
+                                onSetMicGain = { pct -> callController.setMicGain(call.callId, pct) },
+                                onSetMediaGain = { pct -> callController.setMediaGain(call.callId, pct) },
+                                onStopMedia = { callController.stopMedia(call.callId) },
+                                onAttachRemoteSurface = { surface -> callController.attachRemoteVideoSurface(surface) },
+                                onDetachRemoteSurface = { callController.detachRemoteVideoSurface() },
+                                onAttachCameraPreview = { surface -> callController.attachCameraPreviewSurface(surface) },
                             )
                         }
                     }
@@ -702,89 +816,6 @@ class MainActivity : ComponentActivity() {
             ) == PackageManager.PERMISSION_GRANTED
             if (!granted) {
                 requestNotifPermission.launch(Manifest.permission.POST_NOTIFICATIONS)
-            }
-        }
-    }
-}
-
-@androidx.compose.runtime.Composable
-private fun IncomingCallOverlayBanner(
-    call: ActiveCallInfo,
-    modifier: Modifier = Modifier,
-    onOpenDeck: () -> Unit,
-    onAnswer: () -> Unit,
-    onAnswerWithMusic: () -> Unit,
-    onDecline: () -> Unit,
-) {
-    Card(
-        modifier = modifier.fillMaxWidth(),
-        colors = CardDefaults.cardColors(containerColor = WaColors.SurfaceElevated),
-        border = BorderStroke(WaShapes.BorderWidth, WaColors.Primary.copy(alpha = 0.55f)),
-        shape = RoundedCornerShape(WaShapes.CardRadius),
-    ) {
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(14.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp),
-        ) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween,
-            ) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
-                    Icon(
-                        imageVector = if (call.isVideo) Icons.Rounded.Videocam else Icons.Rounded.Call,
-                        contentDescription = null,
-                        tint = WaColors.Primary,
-                        modifier = Modifier.size(18.dp),
-                    )
-                    Column {
-                        Text(
-                            text = call.peerDisplay.ifBlank { call.peer },
-                            style = MaterialTheme.typography.titleMedium,
-                            color = WaColors.TextPrimary,
-                        )
-                        Text(
-                            text = if (call.isVideo) "Incoming video call • ${call.phase}" else "Incoming voice call • ${call.phase}",
-                            style = MaterialTheme.typography.labelMedium,
-                            color = WaColors.Primary,
-                        )
-                    }
-                }
-                TextButton(onClick = onOpenDeck) {
-                    Text("Deck", color = WaColors.TextSecondary)
-                }
-            }
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
-                WaPrimaryButton(
-                    text = "Answer",
-                    onClick = onAnswer,
-                    modifier = Modifier.weight(1f),
-                )
-                WaSecondaryButton(
-                    text = "+Music",
-                    onClick = onAnswerWithMusic,
-                    textColor = WaColors.Primary,
-                    borderColor = WaColors.Primary.copy(alpha = 0.5f),
-                    modifier = Modifier.weight(1f),
-                )
-                WaSecondaryButton(
-                    text = "Decline",
-                    icon = Icons.Rounded.CallEnd,
-                    iconTint = WaColors.Danger,
-                    textColor = WaColors.Danger,
-                    borderColor = WaColors.Danger.copy(alpha = 0.5f),
-                    onClick = onDecline,
-                    modifier = Modifier.weight(1f),
-                )
             }
         }
     }

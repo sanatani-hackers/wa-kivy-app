@@ -760,6 +760,37 @@ object NeonizeBridge {
     fun listActiveCallsJson(uuid: String): String =
         if (ensureInitialized()) nativeCallListActive(uuid).orEmpty() else "{}"
 
+    fun callStartMicStream(uuid: String, callId: String): String =
+        if (ensureInitialized()) nativeCallStartMicStream(uuid, callId).orEmpty() else "{\"ok\":false}"
+
+    fun callStopMicStream(uuid: String, callId: String): String =
+        if (ensureInitialized()) nativeCallStopMicStream(uuid, callId).orEmpty() else "{\"ok\":false}"
+
+    fun callSetAudioMix(
+        uuid: String,
+        callId: String,
+        mode: String,
+        micGainPct: Int,
+        mediaGainPct: Int,
+        micMuted: Boolean,
+    ): String = if (ensureInitialized()) {
+        nativeCallSetAudioMix(uuid, callId, mode, micGainPct, mediaGainPct, if (micMuted) 1 else 0).orEmpty()
+    } else {
+        "{\"ok\":false}"
+    }
+
+    fun callStartRemoteAudioStream(uuid: String, callId: String): String =
+        if (ensureInitialized()) nativeCallStartRemoteAudioStream(uuid, callId).orEmpty() else "{\"ok\":false}"
+
+    fun callStartRemoteVideoStream(uuid: String, callId: String): String =
+        if (ensureInitialized()) nativeCallStartRemoteVideoStream(uuid, callId).orEmpty() else "{\"ok\":false}"
+
+    fun callStartCameraVideoStream(uuid: String, callId: String, fps: Int = 20): String =
+        if (ensureInitialized()) nativeCallStartCameraVideoStream(uuid, callId, fps).orEmpty() else "{\"ok\":false}"
+
+    fun callStopCameraVideoStream(uuid: String, callId: String): String =
+        if (ensureInitialized()) nativeCallStopCameraVideoStream(uuid, callId).orEmpty() else "{\"ok\":false}"
+
     // ---- Native JNI callbacks invoked by wa_jni.cpp (must keep exact signatures) ----
 
     @Suppress("unused")
@@ -873,6 +904,20 @@ object NeonizeBridge {
     private external fun nativeCallRecordVideo(uuid: String, callId: String, path: String): String?
     private external fun nativeCallSendReaction(uuid: String, callId: String, reaction: String): String?
     private external fun nativeCallListActive(uuid: String): String?
+    private external fun nativeCallStartMicStream(uuid: String, callId: String): String?
+    private external fun nativeCallStopMicStream(uuid: String, callId: String): String?
+    private external fun nativeCallSetAudioMix(
+        uuid: String,
+        callId: String,
+        mode: String,
+        micGainPct: Int,
+        mediaGainPct: Int,
+        micMuted: Int,
+    ): String?
+    private external fun nativeCallStartRemoteAudioStream(uuid: String, callId: String): String?
+    private external fun nativeCallStartRemoteVideoStream(uuid: String, callId: String): String?
+    private external fun nativeCallStartCameraVideoStream(uuid: String, callId: String, fps: Int): String?
+    private external fun nativeCallStopCameraVideoStream(uuid: String, callId: String): String?
 
     private external fun nativeBuildEdit(uuid: String, chatJidBytes: ByteArray, msgId: String, newContentBytes: ByteArray): ByteArray?
     private external fun nativeBuildRevoke(uuid: String, chatJidBytes: ByteArray, senderJidBytes: ByteArray, msgId: String): ByteArray?
