@@ -139,6 +139,7 @@ import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import coil.compose.AsyncImage
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kt.sanatani.wapower.core.ChatSearchHelper
 import kt.sanatani.wapower.core.GhostConfig
@@ -150,6 +151,8 @@ import kt.sanatani.wapower.core.VoiceNoteRecorder
 import kt.sanatani.wapower.core.VoiceNoteWaveformHelper
 import kt.sanatani.wapower.core.VoicePlaybackState
 import kt.sanatani.wapower.core.WaDisplayFormatter
+import kt.sanatani.wapower.core.WaDraftStore
+import kt.sanatani.wapower.core.WaUxPolishHelper
 import kt.sanatani.wapower.db.ChatListRow
 import kt.sanatani.wapower.db.ContactEntity
 import kt.sanatani.wapower.db.MessageEntity
@@ -226,7 +229,8 @@ fun ChatDetailScreen(
     val scope = rememberCoroutineScope()
     val listState = rememberLazyListState()
 
-    var inputText by remember { mutableStateOf("") }
+    var inputText by remember(chatJid) { mutableStateOf(WaDraftStore.getDraft(chatJid)) }
+    var flashHighlightId by remember(chatJid) { mutableStateOf<String?>(null) }
     var replyTo by remember { mutableStateOf<MessageEntity?>(null) }
     var editingMsg by remember { mutableStateOf<MessageEntity?>(null) }
     var selectedMsgIds by remember { mutableStateOf<Set<String>>(emptySet()) }
@@ -285,10 +289,17 @@ fun ChatDetailScreen(
         searchMatchPos = 0
     }
     val activeHighlightId = when {
+        flashHighlightId != null -> flashHighlightId
         inChatSearchOpen && matchedSearchIds.isNotEmpty() -> {
             matchedSearchIds[searchMatchPos.coerceIn(0, matchedSearchIds.lastIndex)]
         }
         else -> initialHighlightMsgId
+    }
+    LaunchedEffect(flashHighlightId) {
+        if (flashHighlightId != null) {
+            delay(1600L)
+            flashHighlightId = null
+        }
     }
     LaunchedEffect(activeHighlightId, reversedMessages) {
         val targetId = activeHighlightId ?: return@LaunchedEffect
@@ -415,14 +426,6 @@ fun ChatDetailScreen(
 
     val title = chatRow?.displayName ?: WaDisplayFormatter.resolveDisplayName("", chatJid)
     val unreadCount = chatRow?.chat?.unreadCount ?: 0
-    val subtitle = when {
-        chatRow?.isRecordingAudio == true -> "Recording audio..."
-        chatRow?.isTyping == true -> "Typing..."
-        chatRow?.isOnline == true -> "Online"
-        (chatRow?.lastSeenTs ?: 0L) > 0L -> "Last seen ${formatShortTime(chatRow!!.lastSeenTs)}"
-        chatJid.endsWith("@g.us") -> "Group conversation"
-        else -> WaDisplayFormatter.formatPhoneDisplay(chatJid)
-    }
 
     fun resolvePersonName(senderJidRaw: String, fallback: String = title): String {
         val clean = normalizeJid(senderJidRaw)
@@ -435,6 +438,22 @@ fun ChatDetailScreen(
             contactPushName = ct?.pushName,
             contactPhone = ct?.phone,
         )
+    }
+
+    val groupMembersLabel = remember(chatJid, messages, contactsByJid) {
+        if (!chatJid.endsWith("@g.us")) {
+            ""
+        } else {
+            WaUxPolishHelper.groupMembersSubtitle(messages, { resolvePersonName(it, "") })
+        }
+    }
+    val subtitle = when {
+        chatRow?.isRecordingAudio == true -> "Recording audio..."
+        chatRow?.isTyping == true -> "Typing..."
+        chatRow?.isOnline == true -> "Online"
+        (chatRow?.lastSeenTs ?: 0L) > 0L -> "Last seen ${formatShortTime(chatRow!!.lastSeenTs)}"
+        chatJid.endsWith("@g.us") -> groupMembersLabel
+        else -> WaDisplayFormatter.formatPhoneDisplay(chatJid)
     }
 
     Scaffold(
@@ -606,7 +625,7 @@ fun ChatDetailScreen(
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(4.dp),
                     ) {
-                        IconButton(onClick = onBack, modifier = Modifier.size(46.dp)) {
+                        IconButton(onClick = onBack, modifier = Modifier.size(48.dp)) {
                             Icon(
                                 Icons.AutoMirrored.Rounded.ArrowBack,
                                 contentDescription = "Back",
@@ -654,15 +673,15 @@ fun ChatDetailScreen(
                         }
 
                         if (!chatJid.endsWith("@g.us")) {
-                            IconButton(onClick = onPlaceVoiceCall, modifier = Modifier.size(38.dp)) {
-                                Icon(Icons.Rounded.Call, contentDescription = "Voice call", tint = WaColors.Primary, modifier = Modifier.size(19.dp))
+                            IconButton(onClick = onPlaceVoiceCall, modifier = Modifier.size(44.dp)) {
+                                Icon(Icons.Rounded.Call, contentDescription = "Voice call", tint = WaColors.Primary, modifier = Modifier.size(20.dp))
                             }
-                            IconButton(onClick = onPlaceVideoCall, modifier = Modifier.size(38.dp)) {
-                                Icon(Icons.Rounded.Videocam, contentDescription = "Video call", tint = WaColors.TextSecondary, modifier = Modifier.size(19.dp))
+                            IconButton(onClick = onPlaceVideoCall, modifier = Modifier.size(44.dp)) {
+                                Icon(Icons.Rounded.Videocam, contentDescription = "Video call", tint = WaColors.TextSecondary, modifier = Modifier.size(20.dp))
                             }
                         }
 
-                        IconButton(onClick = { showStealthSheet = true }, modifier = Modifier.size(38.dp)) {
+                        IconButton(onClick = { showStealthSheet = true }, modifier = Modifier.size(44.dp)) {
                             Icon(
                                 Icons.Rounded.Shield,
                                 contentDescription = "Stealth and Schedule",
@@ -671,12 +690,12 @@ fun ChatDetailScreen(
                                 } else {
                                     WaColors.TextSecondary
                                 },
-                                modifier = Modifier.size(19.dp),
+                                modifier = Modifier.size(20.dp),
                             )
                         }
 
                         Box {
-                            IconButton(onClick = { showHeaderMenu = true }, modifier = Modifier.size(38.dp)) {
+                            IconButton(onClick = { showHeaderMenu = true }, modifier = Modifier.size(44.dp)) {
                                 Icon(Icons.Rounded.MoreVert, contentDescription = "Chat menu", tint = WaColors.TextPrimary, modifier = Modifier.size(20.dp))
                             }
                             DropdownMenu(
@@ -775,8 +794,8 @@ fun ChatDetailScreen(
                                 color = WaColors.PrimaryLight,
                                 modifier = Modifier.weight(1f),
                             )
-                            IconButton(onClick = { statusNotice = null }, modifier = Modifier.size(24.dp)) {
-                                Icon(Icons.Rounded.Close, contentDescription = null, tint = WaColors.TextMuted, modifier = Modifier.size(14.dp))
+                            IconButton(onClick = { statusNotice = null }, modifier = Modifier.size(36.dp)) {
+                                Icon(Icons.Rounded.Close, contentDescription = "Dismiss notice", tint = WaColors.TextMuted, modifier = Modifier.size(16.dp))
                             }
                         }
                     }
@@ -871,13 +890,20 @@ fun ChatDetailScreen(
                         contentPadding = PaddingValues(horizontal = 12.dp),
                         horizontalArrangement = Arrangement.spacedBy(10.dp),
                     ) {
-                        items(COMPOSER_QUICK_EMOJIS) { emoji ->
+                        items(
+                            items = COMPOSER_QUICK_EMOJIS,
+                            key = { it },
+                        ) { emoji ->
                             Surface(
                                 color = WaColors.SurfaceElevated,
                                 shape = CircleShape,
                                 modifier = Modifier
-                                    .size(38.dp)
-                                    .clickable { inputText += emoji },
+                                    .size(42.dp)
+                                    .clickable {
+                                        val next = inputText + emoji
+                                        inputText = next
+                                        if (editingMsg == null) WaDraftStore.setDraft(chatJid, next)
+                                    },
                             ) {
                                 Box(contentAlignment = Alignment.Center) {
                                     Text(emoji, fontSize = 18.sp)
@@ -1129,6 +1155,9 @@ fun ChatDetailScreen(
                                             onValueChange = { next ->
                                                 val wasBlank = inputText.isBlank()
                                                 inputText = next
+                                                if (editingMsg == null) {
+                                                    WaDraftStore.setDraft(chatJid, next)
+                                                }
                                                 val nowBlank = next.isBlank()
                                                 if (editingMsg == null && wasBlank != nowBlank) {
                                                     onTypingChanged(!nowBlank)
@@ -1230,6 +1259,7 @@ fun ChatDetailScreen(
                                             text.isNotEmpty() -> {
                                                 val qid = replyTo?.id.orEmpty()
                                                 inputText = ""
+                                                WaDraftStore.setDraft(chatJid, "")
                                                 replyTo = null
                                                 showEmojiBar = false
                                                 onTypingChanged(false)
@@ -1490,6 +1520,9 @@ fun ChatDetailScreen(
                             onCopyContactPhone = { phone ->
                                 clipboard.setText(AnnotatedString(phone))
                                 statusNotice = "Copied $phone"
+                            },
+                            onQuotedClick = { targetId ->
+                                flashHighlightId = targetId
                             },
                         )
                     }
@@ -1842,6 +1875,7 @@ private fun MessageBubbleRow(
     onSeekVoice: (String, Float) -> Unit,
     onCycleVoiceSpeed: () -> Unit,
     onCopyContactPhone: (String) -> Unit,
+    onQuotedClick: (String) -> Unit = {},
 ) {
     val dragHaptics = LocalHapticFeedback.current
     var dragOffset by remember { mutableFloatStateOf(0f) }
@@ -1995,7 +2029,7 @@ private fun MessageBubbleRow(
                         Text(
                             text = senderHeader,
                             style = MaterialTheme.typography.labelMedium,
-                            color = WaColors.Primary,
+                            color = WaUxPolishHelper.senderColorForJid(msg.senderId),
                         )
                     }
 
@@ -2036,16 +2070,24 @@ private fun MessageBubbleRow(
                     }
 
                     if (quotedMsg != null) {
+                        val quoteAccent = if (quotedMsg.fromMe) {
+                            WaColors.Primary
+                        } else {
+                            WaUxPolishHelper.senderColorForJid(quotedMsg.senderId)
+                        }
                         Surface(
                             color = Color.Black.copy(alpha = 0.28f),
                             shape = RoundedCornerShape(10.dp),
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(10.dp))
+                                .clickable { onQuotedClick(quotedMsg.id) },
                         ) {
                             Row(modifier = Modifier.padding(end = 10.dp)) {
                                 Box(
                                     modifier = Modifier
                                         .width(3.dp)
                                         .height(40.dp)
-                                        .background(WaColors.Primary),
+                                        .background(quoteAccent),
                                 )
                                 Column(
                                     modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
@@ -2053,7 +2095,7 @@ private fun MessageBubbleRow(
                                     Text(
                                         text = quotedAuthor,
                                         style = MaterialTheme.typography.labelMedium,
-                                        color = WaColors.Primary,
+                                        color = quoteAccent,
                                         maxLines = 1,
                                         overflow = TextOverflow.Ellipsis,
                                     )

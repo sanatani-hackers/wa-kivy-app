@@ -66,6 +66,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import kt.sanatani.wapower.core.WaDisplayFormatter
+import kt.sanatani.wapower.core.WaUxPolishHelper
 import kt.sanatani.wapower.db.ChatListRow
 import kt.sanatani.wapower.db.ContactEntity
 import kt.sanatani.wapower.db.MessageEntity
@@ -187,7 +188,7 @@ internal fun MessageActionsSheet(
             )
             SheetActionItem("Forward", Icons.AutoMirrored.Rounded.Forward, onClick = onForward)
             SheetActionItem("Select multiple", Icons.Rounded.SelectAll, onClick = onEnterMultiSelect)
-            if (msg.fromMe && msg.msgType == "text" && !msg.isDeleted) {
+            if (msg.fromMe && msg.msgType == "text" && !msg.isDeleted && WaUxPolishHelper.canEditWithinWindow(msg.ts)) {
                 SheetActionItem("Edit message", Icons.Rounded.Edit, onClick = onEdit)
             }
             SheetActionItem("Protocol info", Icons.Rounded.Info, onClick = onInspectProtocol)

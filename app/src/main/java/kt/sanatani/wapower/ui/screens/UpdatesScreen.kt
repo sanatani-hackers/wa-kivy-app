@@ -8,6 +8,7 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -68,6 +69,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -79,6 +81,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.style.TextAlign
@@ -93,12 +96,14 @@ import androidx.media3.common.MediaItem
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.ui.PlayerView
 import coil.compose.AsyncImage
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.launch
 import kt.sanatani.wapower.core.MediaAttachmentHelper
 import kt.sanatani.wapower.core.StatusPosterGroup
 import kt.sanatani.wapower.core.UpdatesAndProfileHelper
 import kt.sanatani.wapower.core.WaDisplayFormatter
+import kt.sanatani.wapower.core.WaUxPolishHelper
 import kt.sanatani.wapower.db.ChatListRow
 import kt.sanatani.wapower.db.ContactEntity
 import kt.sanatani.wapower.db.MessageEntity
@@ -924,8 +929,26 @@ private fun FullscreenStatusViewerDialog(
     onDismiss: () -> Unit,
 ) {
     val context = LocalContext.current
+    val scope = rememberCoroutineScope()
     val pagerState = rememberPagerState(initialPage = 0, pageCount = { statuses.size.coerceAtLeast(1) })
     val currentStatus = statuses.getOrNull(pagerState.currentPage)
+    var isPaused by remember { mutableStateOf(false) }
+    var progress by remember(pagerState.currentPage, currentStatus?.id) { mutableFloatStateOf(0f) }
+
+    LaunchedEffect(pagerState.currentPage, currentStatus?.id, isPaused, currentStatus?.msgType) {
+        if (currentStatus == null || currentStatus.msgType == "video") return@LaunchedEffect
+        while (progress < 1f) {
+            delay(50L)
+            if (!isPaused) {
+                progress = (progress + 0.01f).coerceAtMost(1f)
+            }
+        }
+        if (pagerState.currentPage < pagerState.pageCount - 1) {
+            pagerState.animateScrollToPage(pagerState.currentPage + 1)
+        } else {
+            onDismiss()
+        }
+    }
 
     Dialog(
         onDismissRequest = onDismiss,
@@ -934,7 +957,34 @@ private fun FullscreenStatusViewerDialog(
         Box(
             modifier = Modifier
                 .fillMaxSize()
-                .background(WaColors.Background),
+                .background(WaColors.Background)
+                .pointerInput(pagerState.currentPage, pagerState.pageCount) {
+                    detectTapGestures(
+                        onPress = {
+                            isPaused = true
+                            tryAwaitRelease()
+                            isPaused = false
+                        },
+                        onTap = { offset ->
+                            val isLeft = offset.x < (size.width * 0.33f)
+                            scope.launch {
+                                if (isLeft) {
+                                    if (pagerState.currentPage > 0) {
+                                        pagerState.animateScrollToPage(pagerState.currentPage - 1)
+                                    } else {
+                                        progress = 0f
+                                    }
+                                } else {
+                                    if (pagerState.currentPage < pagerState.pageCount - 1) {
+                                        pagerState.animateScrollToPage(pagerState.currentPage + 1)
+                                    } else {
+                                        onDismiss()
+                                    }
+                                }
+                            }
+                        },
+                    )
+                },
         ) {
             HorizontalPager(
                 state = pagerState,
@@ -953,7 +1003,7 @@ private fun FullscreenStatusViewerDialog(
                             Box(
                                 modifier = Modifier
                                     .fillMaxSize()
-                                    .background(Color(0xFF1A150E))
+                                    .background(WaUxPolishHelper.statusBackgroundColor(item.id + item.body))
                                     .padding(32.dp),
                                 contentAlignment = Alignment.Center,
                             ) {
@@ -1023,13 +1073,26 @@ private fun FullscreenStatusViewerDialog(
                     horizontalArrangement = Arrangement.spacedBy(4.dp),
                 ) {
                     statuses.forEachIndexed { idx, _ ->
+                        val segFill = when {
+                            idx < pagerState.currentPage -> 1f
+                            idx == pagerState.currentPage -> if (currentStatus?.msgType == "video") 1f else progress.coerceIn(0.02f, 1f)
+                            else -> 0f
+                        }
                         Box(
                             modifier = Modifier
                                 .weight(1f)
                                 .height(3.dp)
                                 .clip(RoundedCornerShape(2.dp))
-                                .background(if (idx <= pagerState.currentPage) WaColors.Primary else Color.White.copy(alpha = 0.25f)),
-                        )
+                                .background(Color.White.copy(alpha = 0.25f)),
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxWidth(segFill)
+                                    .height(3.dp)
+                                    .clip(RoundedCornerShape(2.dp))
+                                    .background(WaColors.Primary),
+                            )
+                        }
                     }
                 }
                 Row(

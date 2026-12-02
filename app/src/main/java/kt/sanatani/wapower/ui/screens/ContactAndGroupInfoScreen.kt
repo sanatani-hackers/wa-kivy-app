@@ -83,6 +83,8 @@ import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
 import coil.compose.AsyncImage
 import kotlinx.coroutines.launch
 import kt.sanatani.wapower.core.ChatLinkItem
@@ -308,12 +310,41 @@ fun ContactAndGroupInfoScreen(
                         horizontalAlignment = Alignment.CenterHorizontally,
                         verticalArrangement = Arrangement.spacedBy(10.dp),
                     ) {
-                        WaAvatar(
-                            name = groupInfo?.name?.ifBlank { displayTitle } ?: displayTitle,
-                            avatarPath = chatRow?.resolvedAvatar.orEmpty(),
-                            isOnline = chatRow?.isOnline == true,
-                            size = 88.dp,
-                        )
+                        val avatarFile = chatRow?.resolvedAvatar.orEmpty()
+                        var showAvatarFullscreen by remember { mutableStateOf(false) }
+                        Box(
+                            modifier = Modifier
+                                .clip(CircleShape)
+                                .clickable(enabled = avatarFile.isNotBlank()) { showAvatarFullscreen = true },
+                        ) {
+                            WaAvatar(
+                                name = groupInfo?.name?.ifBlank { displayTitle } ?: displayTitle,
+                                avatarPath = avatarFile,
+                                isOnline = chatRow?.isOnline == true,
+                                size = 88.dp,
+                            )
+                        }
+                        if (showAvatarFullscreen && avatarFile.isNotBlank()) {
+                            Dialog(
+                                onDismissRequest = { showAvatarFullscreen = false },
+                                properties = DialogProperties(usePlatformDefaultWidth = false),
+                            ) {
+                                Box(
+                                    modifier = Modifier
+                                        .fillMaxSize()
+                                        .background(Color.Black)
+                                        .clickable { showAvatarFullscreen = false },
+                                    contentAlignment = Alignment.Center,
+                                ) {
+                                    AsyncImage(
+                                        model = File(avatarFile),
+                                        contentDescription = displayTitle,
+                                        contentScale = ContentScale.Fit,
+                                        modifier = Modifier.fillMaxSize().padding(16.dp),
+                                    )
+                                }
+                            }
+                        }
                         Row(
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(6.dp),

@@ -2,6 +2,14 @@
 
 All notable changes to **WA power** (`kt.sanatani.wapower`) are documented here following [VERSIONING.md](../VERSIONING.md).
 
+## [0.8.0] - 2026-12-02 (versionCode 9)
+### Changed
+- **Final Mobile UI/UX Audit & WhatsApp Spec Parity Polish (`WaUxPolishHelper` + `WaDraftStore`):**
+  - **Conversation Micro-UX:** Added tap-quoted-reply-to-jump with transient highlight flash (`1.6s`), deterministic per-sender color palette in group chats, member-name fallback subtitle in group headers, `15`-minute edit window guard in message actions, per-chat persistent composer drafts (`WaDraftStore`), and upgraded header/composer touch targets (`>= 44–48dp`).
+  - **Chats List Polish:** Added WhatsApp-style flat top `Archived (N)` entry row when archived chats exist, `Draft:` indicator in chat previews, and an actionable `"Start chatting"` empty state.
+  - **Updates Status Viewer & Info Polish:** Upgraded `FullscreenStatusViewerDialog` with a 5-second auto-advancing segmented progress bar, press-and-hold pause, tap left/right navigation, and deterministic text status palette; made contact/group hero avatars in `ContactAndGroupInfoScreen` tappable for fullscreen photo inspection.
+  - **Release Hygiene:** Verified stable Compose `LazyRow`/`LazyColumn` item keys across all 16 UI files, zero debug `Log.d`/`println` leaks, full `64`-test regression suite, and clean APK v2 signature.
+
 ## [0.7.0] - 2026-12-02 (versionCode 8)
 ### Added
 - **2-Way Live Call Audio/Video Engine (`libneonize.so` + `CallHardwareEngine` + `ActiveCallOverlay`):**

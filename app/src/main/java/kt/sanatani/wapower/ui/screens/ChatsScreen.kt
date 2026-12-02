@@ -72,6 +72,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -101,9 +102,11 @@ import kotlinx.coroutines.launch
 import kt.sanatani.wapower.core.MuteDurationOption
 import kt.sanatani.wapower.core.SyncState
 import kt.sanatani.wapower.core.WaDisplayFormatter
+import kt.sanatani.wapower.core.WaDraftStore
 import kt.sanatani.wapower.db.ChatListRow
 import kt.sanatani.wapower.db.ContactEntity
 import kt.sanatani.wapower.db.MessageEntity
+import kt.sanatani.wapower.db.normalizeJid
 import kt.sanatani.wapower.ui.components.WaAvatar
 import kt.sanatani.wapower.ui.components.WaFilterChip
 import kt.sanatani.wapower.ui.components.WaLabeledInput
@@ -263,6 +266,7 @@ fun ChatsScreen(
     }
 
     val totalUnread = remember(visibleActive) { visibleActive.sumOf { it.chat.unreadCount } }
+    val drafts by WaDraftStore.drafts.collectAsState()
 
     fun openSecretVaultGate() {
         pinInput = ""
@@ -639,23 +643,81 @@ fun ChatsScreen(
             } else {
                 val isGlobalMsgSearch = query.trim().length >= 2
                 if (filteredChats.isEmpty() && globalMessageHits.isEmpty() && !searchingMessages) {
-                    Box(
+                    Column(
                         modifier = Modifier
                             .fillMaxSize()
                             .padding(24.dp),
-                        contentAlignment = Alignment.Center,
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.Center,
                     ) {
-                        Text(
-                            text = if (query.isNotBlank()) "No matching chats or messages" else "No conversations synced yet",
-                            style = MaterialTheme.typography.bodyLarge,
-                            color = WaColors.TextMuted,
+                        Icon(
+                            imageVector = Icons.Rounded.AddComment,
+                            contentDescription = null,
+                            tint = WaColors.Primary,
+                            modifier = Modifier.size(44.dp),
                         )
+                        Spacer(Modifier.height(12.dp))
+                        Text(
+                            text = if (query.isNotBlank()) "No matching chats or messages" else "No conversations yet",
+                            style = MaterialTheme.typography.titleMedium,
+                            color = WaColors.TextPrimary,
+                        )
+                        if (query.isBlank() && filter == ChatFilter.ALL) {
+                            Spacer(Modifier.height(6.dp))
+                            Text(
+                                text = "Tap below to message a contact or start a group.",
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = WaColors.TextMuted,
+                            )
+                            Spacer(Modifier.height(16.dp))
+                            WaPrimaryButton(
+                                text = "Start chatting",
+                                icon = Icons.Rounded.AddComment,
+                                onClick = { showQuickSheet = true },
+                            )
+                        }
                     }
                 } else {
                     LazyColumn(
                         modifier = Modifier.fillMaxSize(),
                         contentPadding = PaddingValues(bottom = 96.dp),
                     ) {
+                        if (filter == ChatFilter.ALL && query.isBlank() && visibleArchived.isNotEmpty()) {
+                            item(key = "archived_top_row") {
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .heightIn(min = 52.dp)
+                                        .clickable { filter = ChatFilter.ARCHIVED }
+                                        .padding(horizontal = WaDimens.ScreenHorizontal, vertical = 10.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(14.dp),
+                                ) {
+                                    Box(
+                                        modifier = Modifier.size(40.dp),
+                                        contentAlignment = Alignment.Center,
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Rounded.Archive,
+                                            contentDescription = "Archived",
+                                            tint = WaColors.TextSecondary,
+                                            modifier = Modifier.size(22.dp),
+                                        )
+                                    }
+                                    Text(
+                                        text = "Archived",
+                                        style = MaterialTheme.typography.titleMedium,
+                                        color = WaColors.TextPrimary,
+                                        modifier = Modifier.weight(1f),
+                                    )
+                                    Text(
+                                        text = visibleArchived.size.toString(),
+                                        style = MaterialTheme.typography.labelLarge,
+                                        color = WaColors.Primary,
+                                    )
+                                }
+                            }
+                        }
                         if (isGlobalMsgSearch && filteredChats.isNotEmpty()) {
                             item(key = "hdr_chats") {
                                 Text(
@@ -678,6 +740,7 @@ fun ChatsScreen(
                             val isSelected = row.chat.jid in selectedChatJids
                             ChatListItemRow(
                                 row = row,
+                                draftText = drafts[normalizeJid(row.chat.jid)].orEmpty(),
                                 isSelected = isSelected,
                                 onClick = {
                                     if (selectedChatJids.isNotEmpty()) {
@@ -1373,6 +1436,7 @@ fun ChatsScreen(
 @Composable
 private fun ChatListItemRow(
     row: ChatListRow,
+    draftText: String = "",
     isSelected: Boolean = false,
     onClick: () -> Unit,
     onLongClick: () -> Unit,
@@ -1443,15 +1507,19 @@ private fun ChatListItemRow(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.SpaceBetween,
             ) {
-                val previewAnnotated = if (row.isTyping) {
-                    WaMarkdown.format("_Typing..._")
-                } else {
-                    WaMarkdown.format(row.chat.lastPreview.ifBlank { row.displayName })
+                val previewAnnotated = when {
+                    row.isTyping -> WaMarkdown.format("_Typing..._")
+                    draftText.isNotBlank() -> WaMarkdown.format("*Draft:* $draftText")
+                    else -> WaMarkdown.format(row.chat.lastPreview.ifBlank { row.displayName })
                 }
                 Text(
                     text = previewAnnotated,
                     style = MaterialTheme.typography.bodyMedium,
-                    color = if (row.isTyping) WaColors.Primary else WaColors.TextSecondary,
+                    color = when {
+                        row.isTyping -> WaColors.Primary
+                        draftText.isNotBlank() -> WaColors.PrimaryLight
+                        else -> WaColors.TextSecondary
+                    },
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                     modifier = Modifier.weight(1f).padding(end = 8.dp),
