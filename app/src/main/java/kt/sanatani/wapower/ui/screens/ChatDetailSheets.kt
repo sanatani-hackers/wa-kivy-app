@@ -31,6 +31,7 @@ import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.Info
+import androidx.compose.material.icons.rounded.PushPin
 import androidx.compose.material.icons.rounded.Schedule
 import androidx.compose.material.icons.rounded.SelectAll
 import androidx.compose.material.icons.rounded.Shield
@@ -90,11 +91,13 @@ private val EXTRA_REACTIONS = listOf("🔥", "🎉", "💯", "👀", "🤝", "�
 @Composable
 internal fun MessageActionsSheet(
     msg: MessageEntity,
+    isPinned: Boolean = false,
     onDismiss: () -> Unit,
     onReact: (String) -> Unit,
     onReply: () -> Unit,
     onCopy: () -> Unit,
     onToggleStar: () -> Unit,
+    onPinDuration: (Int) -> Unit = {},
     onForward: () -> Unit,
     onEnterMultiSelect: () -> Unit,
     onEdit: () -> Unit,
@@ -102,6 +105,7 @@ internal fun MessageActionsSheet(
     onRequestDelete: () -> Unit,
 ) {
     var showMoreEmojis by remember { mutableStateOf(false) }
+    var showPinOptions by remember { mutableStateOf(false) }
 
     ModalBottomSheet(
         onDismissRequest = onDismiss,
@@ -186,6 +190,34 @@ internal fun MessageActionsSheet(
                 tint = if (msg.isStarred) WaColors.Primary else WaColors.TextSecondary,
                 onClick = onToggleStar,
             )
+            SheetActionItem(
+                label = if (isPinned) "Unpin message" else "Pin message",
+                icon = Icons.Rounded.PushPin,
+                tint = if (isPinned) WaColors.Primary else WaColors.TextSecondary,
+                onClick = {
+                    if (isPinned) onPinDuration(0) else showPinOptions = !showPinOptions
+                },
+            )
+            WaAnimatedSection(visible = showPinOptions && !isPinned) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(vertical = 4.dp),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    listOf(
+                        "24h" to 86_400,
+                        "7d" to 604_800,
+                        "30d" to 2_592_000,
+                    ).forEach { (label, sec) ->
+                        WaFilterChip(
+                            label = label,
+                            selected = false,
+                            onClick = { onPinDuration(sec) },
+                        )
+                    }
+                }
+            }
             SheetActionItem("Forward", Icons.AutoMirrored.Rounded.Forward, onClick = onForward)
             SheetActionItem("Select multiple", Icons.Rounded.SelectAll, onClick = onEnterMultiSelect)
             if (msg.fromMe && msg.msgType == "text" && !msg.isDeleted && WaUxPolishHelper.canEditWithinWindow(msg.ts)) {

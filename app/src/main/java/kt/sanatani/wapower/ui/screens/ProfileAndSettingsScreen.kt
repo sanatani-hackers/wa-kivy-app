@@ -41,6 +41,7 @@ import androidx.compose.material.icons.rounded.Block
 import androidx.compose.material.icons.rounded.CameraAlt
 import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.Edit
+import androidx.compose.material.icons.rounded.Folder
 import androidx.compose.material.icons.rounded.KeyboardArrowDown
 import androidx.compose.material.icons.rounded.Key
 import androidx.compose.material.icons.rounded.LinkOff
@@ -51,6 +52,7 @@ import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.SettingsEthernet
 import androidx.compose.material.icons.rounded.Share
 import androidx.compose.material.icons.rounded.Shield
+import androidx.compose.material.icons.rounded.Star
 import androidx.compose.material.icons.rounded.Storage
 import androidx.compose.material.icons.rounded.Sync
 import androidx.compose.material.icons.rounded.SystemUpdate
@@ -102,11 +104,14 @@ import kt.sanatani.wapower.core.WaDisplayFormatter
 import kt.sanatani.wapower.core.WaUiState
 import kt.sanatani.wapower.db.BlockedContactEntity
 import kt.sanatani.wapower.db.ContactEntity
+import kt.sanatani.wapower.db.MessageEntity
 import kt.sanatani.wapower.db.normalizeJid
 import kt.sanatani.wapower.ui.components.WaAvatar
 import kt.sanatani.wapower.ui.components.WaFilterChip
+import kt.sanatani.wapower.ui.components.WaPrimaryButton
 import kt.sanatani.wapower.ui.components.WaSecondaryButton
 import kt.sanatani.wapower.ui.components.WaSwitchRow
+import kt.sanatani.wapower.ui.components.formatShortTime
 import kt.sanatani.wapower.ui.theme.WaColors
 import kt.sanatani.wapower.ui.theme.WaDimens
 import kt.sanatani.wapower.ui.theme.WaShapes
@@ -117,6 +122,7 @@ private enum class SettingsSheetKind {
     GHOST_CONTROLS,
     PERMISSIONS_NOTIF,
     STORAGE_DIAG,
+    STARRED_GLOBAL,
     UPDATES_ABOUT,
 }
 
@@ -128,6 +134,7 @@ fun ProfileAndSettingsScreen(
     officialPrivacy: OfficialPrivacySnapshot?,
     blockedContacts: List<BlockedContactEntity>,
     allContacts: List<ContactEntity>,
+    starredMessages: List<MessageEntity> = emptyList(),
     onBack: () -> Unit,
     onRefreshProfileAndPrivacy: suspend () -> Unit,
     onFetchMyBio: suspend () -> Result<String>,
@@ -136,11 +143,14 @@ fun ProfileAndSettingsScreen(
     onUpdateProfilePhoto: suspend (Uri) -> Result<String>,
     onFetchQrLink: suspend (Boolean) -> Result<String>,
     onUpdateOfficialPrivacy: suspend (String, String) -> Result<OfficialPrivacySnapshot>,
+    onUpdateDefaultDisappearing: suspend (Long) -> Result<Unit> = { Result.failure(IllegalStateException("Unavailable")) },
     onUnblockContact: suspend (String) -> Result<Int>,
     onUpdateGhost: ((GhostConfig) -> GhostConfig) -> Unit,
     onResyncContacts: () -> Unit,
     onOpenConnectionView: () -> Unit,
     onLogoutReset: () -> Unit,
+    onOpenFileManager: () -> Unit = {},
+    onOpenStarredChatMsg: (String, String) -> Unit = { _, _ -> },
     onCheckUpdates: suspend () -> String,
     onExportLogs: suspend (Uri) -> Result<String>,
     onClearMediaCache: suspend () -> Result<String>,
@@ -445,9 +455,17 @@ fun ProfileAndSettingsScreen(
             item(key = "row_storage") {
                 WhatsAppSettingRow(
                     icon = Icons.Rounded.Storage,
-                    title = "Storage & Diagnostics",
-                    subtitle = "Clear local media cache, export engine logs",
+                    title = "Storage, File Manager & Logs",
+                    subtitle = "Per-contact saved files, category filter, cache & logs",
                     onClick = { activeSheet = SettingsSheetKind.STORAGE_DIAG },
+                )
+            }
+            item(key = "row_starred") {
+                WhatsAppSettingRow(
+                    icon = Icons.Rounded.Star,
+                    title = "Starred messages",
+                    subtitle = if (starredMessages.isEmpty()) "No starred messages yet" else "${starredMessages.size} starred across chats",
+                    onClick = { activeSheet = SettingsSheetKind.STARRED_GLOBAL },
                 )
             }
             item(key = "row_about") {
@@ -541,6 +559,25 @@ fun ProfileAndSettingsScreen(
                             }
                         }
                         HorizontalDivider(color = WaColors.Divider)
+                        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                            Text("Default message timer (new chats)", style = MaterialTheme.typography.bodyLarge, color = WaColors.TextPrimary)
+                            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                listOf("Off" to 0L, "24h" to 86_400L, "7d" to 604_800L, "90d" to 7_776_000L).forEach { (lbl, sec) ->
+                                    WaFilterChip(
+                                        label = lbl,
+                                        selected = false,
+                                        onClick = {
+                                            scope.launch {
+                                                onUpdateDefaultDisappearing(sec)
+                                                    .onSuccess { notice = "Default timer set to $lbl" }
+                                                    .onFailure { notice = it.message ?: "Update failed" }
+                                            }
+                                        },
+                                    )
+                                }
+                            }
+                        }
+                        HorizontalDivider(color = WaColors.Divider)
                         WaSwitchRow(
                             title = "Official read receipts",
                             subtitle = "Server-side blue ticks setting",
@@ -623,7 +660,16 @@ fun ProfileAndSettingsScreen(
                     }
 
                     SettingsSheetKind.STORAGE_DIAG -> {
-                        Text("Storage & Diagnostics", style = MaterialTheme.typography.titleLarge, color = WaColors.TextPrimary)
+                        Text("Storage, File Manager & Logs", style = MaterialTheme.typography.titleLarge, color = WaColors.TextPrimary)
+                        WaPrimaryButton(
+                            text = "Open In-App File Manager",
+                            icon = Icons.Rounded.Folder,
+                            modifier = Modifier.fillMaxWidth(),
+                            onClick = {
+                                activeSheet = null
+                                onOpenFileManager()
+                            },
+                        )
                         Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                             WaSecondaryButton(
                                 text = "Export logs",
@@ -643,6 +689,50 @@ fun ProfileAndSettingsScreen(
                         }
                         if (maintNote.isNotBlank()) {
                             Text(maintNote, style = MaterialTheme.typography.labelMedium, color = WaColors.PrimaryLight)
+                        }
+                    }
+
+                    SettingsSheetKind.STARRED_GLOBAL -> {
+                        Text("Global Starred Messages", style = MaterialTheme.typography.titleLarge, color = WaColors.TextPrimary)
+                        if (starredMessages.isEmpty()) {
+                            Text("No starred messages across chats yet.", style = MaterialTheme.typography.bodyMedium, color = WaColors.TextMuted)
+                        } else {
+                            LazyColumn(modifier = Modifier.heightIn(max = 360.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                items(starredMessages, key = { "gst_${it.id}" }) { m ->
+                                    val chatTitle = contactsByJid[normalizeJid(m.chatId)]?.let { c ->
+                                        WaDisplayFormatter.resolveDisplayName(c.fullName, m.chatId, c.fullName, c.pushName, c.phone)
+                                    } ?: WaDisplayFormatter.resolveDisplayName("", m.chatId)
+                                    Row(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .clip(RoundedCornerShape(WaShapes.InputRadius))
+                                            .background(WaColors.SurfaceElevated)
+                                            .clickable {
+                                                activeSheet = null
+                                                onOpenStarredChatMsg(m.chatId, m.id)
+                                            }
+                                            .padding(12.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.SpaceBetween,
+                                    ) {
+                                        Column(modifier = Modifier.weight(1f)) {
+                                            Text(chatTitle, style = MaterialTheme.typography.labelMedium, color = WaColors.Primary)
+                                            Text(
+                                                text = m.body,
+                                                style = MaterialTheme.typography.bodyMedium,
+                                                color = WaColors.TextPrimary,
+                                                maxLines = 2,
+                                                overflow = TextOverflow.Ellipsis,
+                                            )
+                                        }
+                                        Text(
+                                            text = formatShortTime(m.ts),
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = WaColors.TextMuted,
+                                        )
+                                    }
+                                }
+                            }
                         }
                     }
 

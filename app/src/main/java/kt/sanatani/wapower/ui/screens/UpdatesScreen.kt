@@ -172,7 +172,9 @@ fun UpdatesScreen(
 
     val contactsByJid = remember(contacts) { contacts.associateBy { normalizeJid(it.jid) } }
     val posterGroups = remember(statusMessages, selfJid) {
-        UpdatesAndProfileHelper.groupStatusesByPoster(statusMessages, selfJid)
+        val cutoff = (System.currentTimeMillis() / 1000L) - 86_400L
+        val liveOnly = statusMessages.filter { it.ts <= 0L || it.ts >= cutoff }
+        UpdatesAndProfileHelper.groupStatusesByPoster(liveOnly, selfJid)
     }
     val myPosterGroup = remember(posterGroups) { posterGroups.firstOrNull { it.isMine } }
 

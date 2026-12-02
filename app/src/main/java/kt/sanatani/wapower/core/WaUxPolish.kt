@@ -99,3 +99,116 @@ object WaDraftStore {
         _drafts.value = emptyMap()
     }
 }
+
+data class PinnedMessageInfo(
+    val chatJid: String,
+    val msgId: String,
+    val preview: String,
+    val senderLabel: String,
+    val expiresAtSec: Long,
+)
+
+object WaPinnedMessageStore {
+    private val _pinned = MutableStateFlow<Map<String, PinnedMessageInfo>>(emptyMap())
+    val pinned: StateFlow<Map<String, PinnedMessageInfo>> = _pinned.asStateFlow()
+
+    fun pin(chatJid: String, msgId: String, preview: String, senderLabel: String, durationSeconds: Int) {
+        val key = normalizeJid(chatJid)
+        if (key.isBlank() || msgId.isBlank()) return
+        if (durationSeconds <= 0) {
+            unpin(key)
+            return
+        }
+        val exp = (System.currentTimeMillis() / 1000L) + durationSeconds.toLong()
+        _pinned.update { it + (key to PinnedMessageInfo(key, msgId, preview.take(120), senderLabel, exp)) }
+    }
+
+    fun unpin(chatJid: String) {
+        val key = normalizeJid(chatJid)
+        if (key.isBlank()) return
+        _pinned.update { it - key }
+    }
+}
+
+data class DecodedPollData(
+    val question: String,
+    val options: List<String>,
+    val allowMultiple: Boolean,
+)
+
+object WaPollHelper {
+    private const val PREFIX = "WAPOWER_POLL:"
+
+    fun encode(question: String, options: List<String>, allowMultiple: Boolean): String {
+        val cleanOpts = options.map { it.trim() }.filter { it.isNotEmpty() }
+        val arr = org.json.JSONArray()
+        cleanOpts.forEach { arr.put(it) }
+        return PREFIX + org.json.JSONObject()
+            .put("q", question.trim())
+            .put("multi", allowMultiple)
+            .put("opts", arr)
+            .toString()
+    }
+
+    fun decode(body: String): DecodedPollData? {
+        if (!body.startsWith(PREFIX)) return null
+        return runCatching {
+            val obj = org.json.JSONObject(body.removePrefix(PREFIX))
+            val q = obj.optString("q").trim()
+            val multi = obj.optBoolean("multi", false)
+            val arr = obj.optJSONArray("opts") ?: org.json.JSONArray()
+            val opts = buildList {
+                for (i in 0 until arr.length()) {
+                    val v = arr.optString(i).trim()
+                    if (v.isNotEmpty()) add(v)
+                }
+            }
+            if (q.isBlank()) null else DecodedPollData(q, opts, multi)
+        }.getOrNull()
+    }
+}
+
+data class DecodedLocationData(
+    val latitude: Double,
+    val longitude: Double,
+    val name: String,
+    val address: String,
+)
+
+object WaLocationHelper {
+    private const val PREFIX = "WAPOWER_LOC:"
+
+    fun encode(latitude: Double, longitude: Double, name: String, address: String): String {
+        return PREFIX + org.json.JSONObject()
+            .put("lat", latitude)
+            .put("lng", longitude)
+            .put("name", name.trim())
+            .put("addr", address.trim())
+            .toString()
+    }
+
+    fun decode(body: String): DecodedLocationData? {
+        if (!body.startsWith(PREFIX)) return null
+        return runCatching {
+            val obj = org.json.JSONObject(body.removePrefix(PREFIX))
+            DecodedLocationData(
+                latitude = obj.optDouble("lat", 0.0),
+                longitude = obj.optDouble("lng", 0.0),
+                name = obj.optString("name"),
+                address = obj.optString("addr"),
+            )
+        }.getOrNull()
+    }
+
+    fun buildMapsUri(lat: Double, lng: Double, label: String): String {
+        val q = if (label.isNotBlank()) android.net.Uri.encode(label) else "$lat,$lng"
+        return "https://maps.google.com/?q=$lat,$lng($q)"
+    }
+}
+
+data class ChatStorageUsage(
+    val chatJid: String,
+    val chatName: String,
+    val mediaBytes: Long,
+    val mediaFiles: Int,
+)

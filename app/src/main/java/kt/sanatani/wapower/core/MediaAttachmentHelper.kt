@@ -5,6 +5,10 @@ import android.content.Context
 import android.content.Intent
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
+import android.graphics.Canvas
+import android.graphics.Color
+import android.graphics.ImageDecoder
+import android.graphics.Rect
 import android.media.MediaScannerConnection
 import android.net.Uri
 import android.os.Build
@@ -104,6 +108,68 @@ object MediaAttachmentHelper {
         scaled.compress(Bitmap.CompressFormat.JPEG, if (hdQuality) 92 else 80, baos)
         scaled.recycle()
         return PreparedImage(baos.toByteArray(), outW, outH, "image/jpeg")
+    }
+
+    /**
+     * WhatsApp `w:profile:picture` rejects non-square, oversized, alpha-bearing, or non-baseline
+     * images with HTTP 406 ("file is not an image"). Always decode (with EXIF orientation applied via
+     * ImageDecoder on API 28+), center-crop to a 640x640 square onto an opaque black canvas, and
+     * re-encode as fresh baseline JPEG under ~220 KB.
+     */
+    fun prepareAvatarJpeg(context: Context, uri: Uri, sizePx: Int = 640): ByteArray? {
+        val resolver = context.contentResolver
+        val decoded: Bitmap = runCatching {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+                val src = ImageDecoder.createSource(resolver, uri)
+                ImageDecoder.decodeBitmap(src) { decoder, info, _ ->
+                    decoder.allocator = ImageDecoder.ALLOCATOR_SOFTWARE
+                    val w = info.size.width.coerceAtLeast(1)
+                    val h = info.size.height.coerceAtLeast(1)
+                    val minSide = minOf(w, h)
+                    if (minSide > sizePx * 2) {
+                        val scale = (sizePx * 2f) / minSide.toFloat()
+                        decoder.setTargetSize(
+                            (w * scale).toInt().coerceAtLeast(sizePx),
+                            (h * scale).toInt().coerceAtLeast(sizePx),
+                        )
+                    }
+                }
+            } else {
+                val bytes = resolver.openInputStream(uri)?.use { it.readBytes() } ?: return null
+                BitmapFactory.decodeByteArray(bytes, 0, bytes.size)
+            }
+        }.getOrElse {
+            val bytes = runCatching { resolver.openInputStream(uri)?.use { s -> s.readBytes() } }.getOrNull()
+            if (bytes != null) BitmapFactory.decodeByteArray(bytes, 0, bytes.size) else null
+        } ?: return null
+
+        val sw = decoded.width.coerceAtLeast(1)
+        val sh = decoded.height.coerceAtLeast(1)
+        val cropSide = minOf(sw, sh)
+        val left = (sw - cropSide) / 2
+        val top = (sh - cropSide) / 2
+
+        val square = Bitmap.createBitmap(sizePx, sizePx, Bitmap.Config.ARGB_8888)
+        val canvas = Canvas(square)
+        canvas.drawColor(Color.BLACK)
+        canvas.drawBitmap(
+            decoded,
+            Rect(left, top, left + cropSide, top + cropSide),
+            Rect(0, 0, sizePx, sizePx),
+            null,
+        )
+        decoded.recycle()
+
+        var quality = 86
+        var outBytes: ByteArray
+        do {
+            val baos = ByteArrayOutputStream()
+            square.compress(Bitmap.CompressFormat.JPEG, quality, baos)
+            outBytes = baos.toByteArray()
+            quality -= 10
+        } while (outBytes.size > 220_000 && quality >= 50)
+        square.recycle()
+        return outBytes
     }
 
     fun createTempCameraUri(context: Context): Pair<Uri, File> {

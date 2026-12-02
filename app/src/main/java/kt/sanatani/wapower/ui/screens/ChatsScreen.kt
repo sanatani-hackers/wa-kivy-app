@@ -45,12 +45,14 @@ import androidx.compose.material.icons.rounded.Dialpad
 import androidx.compose.material.icons.rounded.DoneAll
 import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.Fingerprint
+import androidx.compose.material.icons.rounded.Folder
 import androidx.compose.material.icons.rounded.GroupAdd
 import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.LockOpen
 import androidx.compose.material.icons.rounded.MarkChatUnread
 import androidx.compose.material.icons.rounded.MoreVert
 import androidx.compose.material.icons.rounded.PushPin
+import androidx.compose.material.icons.rounded.QrCode2
 import androidx.compose.material.icons.rounded.SelectAll
 import androidx.compose.material.icons.rounded.Unarchive
 import androidx.compose.material.icons.rounded.Videocam
@@ -139,11 +141,14 @@ fun ChatsScreen(
     contacts: List<ContactEntity> = emptyList(),
     syncState: SyncState,
     appDndEnabled: Boolean = false,
+    selfJid: String = "",
     selfName: String = "",
     selfAvatar: String = "",
     hiddenChatJids: Set<String> = emptySet(),
     vaultPinHash: String = "",
     onOpenProfileSettings: () -> Unit = {},
+    onOpenFileManager: () -> Unit = {},
+    onResolveQrLink: suspend (String) -> Result<String> = { Result.failure(IllegalStateException("Unavailable")) },
     onToggleAppDnd: (Boolean) -> Unit = {},
     onToggleHideChat: (String, Boolean) -> Unit = { _, _ -> },
     onSetVaultPin: (String) -> Unit = {},
@@ -248,10 +253,12 @@ fun ChatsScreen(
 
     val filteredStatuses = remember(statusMessages, contactsByJid, query) {
         val q = query.trim().lowercase()
+        val cutoff = (System.currentTimeMillis() / 1000L) - 86_400L
+        val recentOnly = statusMessages.filter { it.ts <= 0L || it.ts >= cutoff }
         if (q.isEmpty()) {
-            statusMessages
+            recentOnly
         } else {
-            statusMessages.filter { msg ->
+            recentOnly.filter { msg ->
                 val ct = contactsByJid[msg.senderId]
                 val posterName = WaDisplayFormatter.resolveDisplayName(
                     rawName = "",
@@ -595,19 +602,29 @@ fun ChatsScreen(
                                     .fillMaxWidth()
                                     .padding(horizontal = WaDimens.ScreenHorizontal, vertical = 6.dp),
                                 verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                horizontalArrangement = Arrangement.SpaceBetween,
                             ) {
-                                Icon(
-                                    imageVector = Icons.Rounded.VisibilityOff,
-                                    contentDescription = null,
-                                    tint = WaColors.Primary,
-                                    modifier = Modifier.size(16.dp),
-                                )
-                                Text(
-                                    text = "Ghost Auto-Vault • Seen receipts never sent",
-                                    style = MaterialTheme.typography.labelMedium,
-                                    color = WaColors.PrimaryLight,
-                                )
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                    modifier = Modifier.weight(1f),
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.VisibilityOff,
+                                        contentDescription = null,
+                                        tint = WaColors.Primary,
+                                        modifier = Modifier.size(16.dp),
+                                    )
+                                    Text(
+                                        text = "Live 24h Vault • Older saved media in File Manager",
+                                        style = MaterialTheme.typography.labelMedium,
+                                        color = WaColors.PrimaryLight,
+                                    )
+                                }
+                                TextButton(onClick = onOpenFileManager) {
+                                    Icon(Icons.Rounded.Folder, contentDescription = null, tint = WaColors.Primary, modifier = Modifier.size(15.dp))
+                                    Text(" Files", color = WaColors.Primary, style = MaterialTheme.typography.labelMedium)
+                                }
                             }
                         }
                         items(
@@ -1115,14 +1132,17 @@ fun ChatsScreen(
         }
     }
 
-    // Select Contact / New Chat / New Group / Unsaved Number Sheet (WhatsApp 14-59-12-21 style)
+    // Select Contact / New Chat / New Group / Unsaved Number / QR Sheet (WhatsApp style)
     if (showQuickSheet) {
-        var sheetMode by remember { mutableStateOf("contacts") } // "contacts" | "unsaved" | "group"
+        var sheetMode by remember { mutableStateOf("contacts") } // "contacts" | "unsaved" | "group" | "qr"
         var contactFilter by remember { mutableStateOf("") }
         var groupNameDraft by remember { mutableStateOf("") }
         var selectedGroupJids by remember { mutableStateOf<Set<String>>(emptySet()) }
         var groupCreateErr by remember { mutableStateOf("") }
         var creatingGroup by remember { mutableStateOf(false) }
+        var qrCodeInput by remember { mutableStateOf("") }
+        var qrResolving by remember { mutableStateOf(false) }
+        var qrError by remember { mutableStateOf("") }
 
         val cleanPeople = remember(contacts, contactFilter) {
             val q = contactFilter.trim().lowercase()
@@ -1207,6 +1227,48 @@ fun ChatsScreen(
                                 },
                             )
                         }
+                    }
+
+                    "qr" -> {
+                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween, modifier = Modifier.fillMaxWidth()) {
+                            Column {
+                                Text("Resolve Contact QR", style = MaterialTheme.typography.titleLarge, color = WaColors.TextPrimary)
+                                Text("Paste WhatsApp QR link or code", style = MaterialTheme.typography.labelMedium, color = WaColors.TextSecondary)
+                            }
+                            TextButton(onClick = { sheetMode = "contacts" }) {
+                                Text("Back", color = WaColors.Primary)
+                            }
+                        }
+                        WaLabeledInput(
+                            value = qrCodeInput,
+                            onValueChange = { qrCodeInput = it; qrError = "" },
+                            label = "QR URL or code",
+                            placeholder = "https://wa.me/qr/...",
+                        )
+                        if (qrError.isNotBlank()) {
+                            Text(qrError, style = MaterialTheme.typography.labelSmall, color = WaColors.Danger)
+                        }
+                        WaPrimaryButton(
+                            text = if (qrResolving) "Resolving..." else "Lookup & Open Chat",
+                            icon = Icons.Rounded.QrCode2,
+                            loading = qrResolving,
+                            enabled = qrCodeInput.isNotBlank() && !qrResolving,
+                            modifier = Modifier.fillMaxWidth(),
+                            onClick = {
+                                qrResolving = true
+                                scope.launch {
+                                    val res = onResolveQrLink(qrCodeInput)
+                                    qrResolving = false
+                                    res.onSuccess { resolvedJid ->
+                                        showQuickSheet = false
+                                        qrCodeInput = ""
+                                        onOpenChat(resolvedJid)
+                                    }.onFailure { err ->
+                                        qrError = err.message ?: "QR lookup failed"
+                                    }
+                                }
+                            },
+                        )
                     }
 
                     "group" -> {
@@ -1324,6 +1386,47 @@ fun ChatsScreen(
                             Column {
                                 Text("Message or call unsaved number", style = MaterialTheme.typography.titleMedium, color = WaColors.TextPrimary)
                                 Text("Dial or chat any phone directly", style = MaterialTheme.typography.labelSmall, color = WaColors.TextSecondary)
+                            }
+                        }
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .heightIn(min = 52.dp)
+                                .clip(RoundedCornerShape(WaShapes.InputRadius))
+                                .clickable { sheetMode = "qr" }
+                                .padding(horizontal = 4.dp, vertical = 6.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(12.dp),
+                        ) {
+                            Surface(color = WaColors.SurfaceElevated, shape = CircleShape, modifier = Modifier.size(40.dp)) {
+                                Box(contentAlignment = Alignment.Center) {
+                                    Icon(Icons.Rounded.QrCode2, contentDescription = null, tint = WaColors.Primary, modifier = Modifier.size(20.dp))
+                                }
+                            }
+                            Column {
+                                Text("Open contact QR link", style = MaterialTheme.typography.titleMedium, color = WaColors.TextPrimary)
+                                Text("Resolve https://wa.me/qr/... code directly", style = MaterialTheme.typography.labelSmall, color = WaColors.TextSecondary)
+                            }
+                        }
+                        if (selfJid.isNotBlank()) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .heightIn(min = 52.dp)
+                                    .clip(RoundedCornerShape(WaShapes.InputRadius))
+                                    .clickable {
+                                        showQuickSheet = false
+                                        onOpenQuickChat(normalizeJid(selfJid))
+                                    }
+                                    .padding(horizontal = 4.dp, vertical = 6.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                            ) {
+                                WaAvatar(name = selfName.ifBlank { "You" }, avatarPath = selfAvatar, size = 40.dp)
+                                Column {
+                                    Text("${selfName.ifBlank { "My Number" }} (You)", style = MaterialTheme.typography.titleMedium, color = WaColors.Primary)
+                                    Text("Message yourself • notes & files", style = MaterialTheme.typography.labelSmall, color = WaColors.TextSecondary)
+                                }
                             }
                         }
                         Text(

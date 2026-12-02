@@ -70,8 +70,10 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import kotlinx.coroutines.launch
 import kt.sanatani.wapower.calls.ActiveCallInfo
 import kt.sanatani.wapower.core.ConnectionPhase
+import kt.sanatani.wapower.core.SavedFileCategory
 import kt.sanatani.wapower.core.WaClientManager
 import kt.sanatani.wapower.core.WaDisplayFormatter
+import kt.sanatani.wapower.core.WaFileManager
 import kt.sanatani.wapower.core.WaNotificationHelper
 import kt.sanatani.wapower.db.normalizeJid
 import kt.sanatani.wapower.service.WaForegroundService
@@ -86,6 +88,7 @@ import kt.sanatani.wapower.ui.screens.ChatsScreen
 import kt.sanatani.wapower.ui.screens.ConnectScreen
 import kt.sanatani.wapower.ui.screens.ContactAndGroupInfoScreen
 import kt.sanatani.wapower.ui.screens.ContactsScreen
+import kt.sanatani.wapower.ui.screens.InAppFileManagerDialog
 import kt.sanatani.wapower.ui.screens.ProfileAndSettingsScreen
 import kt.sanatani.wapower.ui.screens.ToolsScreen
 import kt.sanatani.wapower.ui.screens.UpdatesScreen
@@ -136,6 +139,7 @@ class MainActivity : ComponentActivity() {
                 val antiDeleteCount by repo.antiDeleteHandler.interceptedCount.collectAsStateWithLifecycle()
                 val antiViewOnceCount by repo.antiViewOnceHandler.savedCount.collectAsStateWithLifecycle()
                 val reminders by repo.reminderFeature.reminders.collectAsStateWithLifecycle()
+                val allStarredMessages by repo.starredMessages.collectAsStateWithLifecycle(initialValue = emptyList())
 
                 val normSelfJid = remember(state.selfJid) { normalizeJid(state.selfJid.orEmpty()) }
                 val selfContact = remember(contacts, normSelfJid) {
@@ -158,6 +162,8 @@ class MainActivity : ComponentActivity() {
                 var showProfileSettings by rememberSaveable { mutableStateOf(false) }
                 var showConnectionPage by rememberSaveable { mutableStateOf(false) }
                 var callMinimized by rememberSaveable { mutableStateOf(false) }
+                var showFileManager by rememberSaveable { mutableStateOf(false) }
+                var fileManagerContactJid by rememberSaveable { mutableStateOf<String?>(null) }
 
                 LaunchedEffect(pendingNotifChatJid) {
                     val target = pendingNotifChatJid
@@ -261,6 +267,7 @@ class MainActivity : ComponentActivity() {
                                     officialPrivacy = officialPrivacy,
                                     blockedContacts = blockedContacts,
                                     allContacts = contacts,
+                                    starredMessages = allStarredMessages,
                                     onBack = { showProfileSettings = false },
                                     onRefreshProfileAndPrivacy = { repo.refreshPrivacyAndBlocklist() },
                                     onFetchMyBio = { repo.fetchMyProfileInfo(normSelfJid) },
@@ -269,6 +276,7 @@ class MainActivity : ComponentActivity() {
                                     onUpdateProfilePhoto = { uri -> repo.updateMyProfilePhoto(normSelfJid, uri) },
                                     onFetchQrLink = { revoke -> repo.fetchMyContactQrLink(revoke, normSelfJid) },
                                     onUpdateOfficialPrivacy = { key, value -> repo.updateOfficialPrivacy(key, value) },
+                                    onUpdateDefaultDisappearing = { secs -> repo.setDefaultDisappearingTimer(secs) },
                                     onUnblockContact = { jid -> repo.setUserBlocked(jid, false) },
                                     onUpdateGhost = { transform -> WaClientManager.updateGhost(transform) },
                                     onResyncContacts = { WaClientManager.resyncContacts() },
@@ -281,6 +289,16 @@ class MainActivity : ComponentActivity() {
                                         activeChatJid = null
                                         showConnectionPage = false
                                         WaClientManager.logoutAndReset()
+                                    },
+                                    onOpenFileManager = {
+                                        fileManagerContactJid = null
+                                        showFileManager = true
+                                    },
+                                    onOpenStarredChatMsg = { chatJid, msgId ->
+                                        showProfileSettings = false
+                                        activeChatOpenSearch = false
+                                        activeChatHighlightMsgId = msgId
+                                        activeChatJid = chatJid
                                     },
                                     onCheckUpdates = { WaClientManager.checkLatestRelease() },
                                     onExportLogs = { uri -> WaClientManager.exportDiagnosticsLog(uri) },
@@ -368,6 +386,17 @@ class MainActivity : ComponentActivity() {
                                     onSetGroupTopic = { prevId, topic -> repo.setGroupDescription(jid, prevId, topic) },
                                     onSetGroupAnnounce = { announceOnly -> repo.setGroupAnnounceOnly(jid, announceOnly) },
                                     onSetGroupLocked = { locked -> repo.setGroupEditLocked(jid, locked) },
+                                    onSetGroupPhoto = { uri -> repo.updateGroupPhoto(jid, uri) },
+                                    onSetGroupJoinApproval = { req -> repo.setGroupJoinApproval(jid, req) },
+                                    onSetGroupMemberAddAdminOnly = { adminOnly -> repo.setGroupMemberAddMode(jid, adminOnly) },
+                                    onExportChat = {
+                                        val title = chatRow?.displayName ?: WaDisplayFormatter.resolveDisplayName("", jid)
+                                        repo.exportChatTranscript(jid, title)
+                                    },
+                                    onOpenFileManager = { contactJid ->
+                                        fileManagerContactJid = contactJid
+                                        showFileManager = true
+                                    },
                                     onLeaveGroup = {
                                         val res = repo.leaveGroupAndCleanup(jid)
                                         if (res.isSuccess) {
@@ -461,6 +490,15 @@ class MainActivity : ComponentActivity() {
                                     onSendContact = { contactName, phoneOrJid ->
                                         repo.sendContactCard(jid, contactName, phoneOrJid)
                                     },
+                                    onSendPoll = { q, opts, multi ->
+                                        repo.sendPollMessage(jid, q, opts, multi)
+                                    },
+                                    onSendLocation = { lat, lng, name, addr ->
+                                        repo.sendLocationMessage(jid, lat, lng, name, addr)
+                                    },
+                                    onPinMessage = { msgId, senderId, secs, preview, senderLabel ->
+                                        repo.pinChatMessage(jid, senderId, msgId, secs, preview, senderLabel)
+                                    },
                                     onDownloadMedia = { msgId ->
                                         repo.downloadMessageMedia(msgId)
                                     },
@@ -536,11 +574,17 @@ class MainActivity : ComponentActivity() {
                                                     contacts = contacts,
                                                     syncState = state.syncState,
                                                     appDndEnabled = state.appDndEnabled,
+                                                    selfJid = normSelfJid,
                                                     selfName = selfDisplayName,
                                                     selfAvatar = selfAvatarPath,
                                                     hiddenChatJids = powerState.hiddenChatJids,
                                                     vaultPinHash = powerState.vaultPinHash,
                                                     onOpenProfileSettings = { showProfileSettings = true },
+                                                    onOpenFileManager = {
+                                                        fileManagerContactJid = null
+                                                        showFileManager = true
+                                                    },
+                                                    onResolveQrLink = { code -> repo.resolveAndOpenQrContact(code) },
                                                     onToggleAppDnd = { enabled -> WaClientManager.setAppDnd(enabled) },
                                                     onToggleHideChat = { jid, hidden -> WaClientManager.setChatHidden(jid, hidden) },
                                                     onSetVaultPin = { pin -> WaClientManager.setVaultPin(pin) },
@@ -691,6 +735,10 @@ class MainActivity : ComponentActivity() {
                                                     selfName = selfDisplayName,
                                                     selfAvatar = selfAvatarPath,
                                                     onOpenProfileSettings = { showProfileSettings = true },
+                                                    onOpenFileManager = {
+                                                        fileManagerContactJid = null
+                                                        showFileManager = true
+                                                    },
                                                     onCancelReminder = { id -> repo.reminderFeature.cancel(id) },
                                                     onUpdateAnti = { WaClientManager.updateAnti(it) },
                                                     onUpdateAi = { WaClientManager.updateAi(it) },
@@ -802,6 +850,25 @@ class MainActivity : ComponentActivity() {
                                 onAttachCameraPreview = { surface -> callController.attachCameraPreviewSurface(surface) },
                             )
                         }
+                    }
+
+                    if (showFileManager) {
+                        InAppFileManagerDialog(
+                            initialCategory = SavedFileCategory.ALL,
+                            initialContactJid = fileManagerContactJid,
+                            onLoadFiles = {
+                                WaFileManager.scanAllSavedFiles(
+                                    context = this@MainActivity,
+                                    db = repo.db,
+                                    contacts = contacts,
+                                    chats = activeChats + archivedChats,
+                                )
+                            },
+                            onDeleteFile = { entry ->
+                                WaFileManager.deleteFileEntry(repo.db, entry)
+                            },
+                            onDismiss = { showFileManager = false },
+                        )
                     }
                 }
             }

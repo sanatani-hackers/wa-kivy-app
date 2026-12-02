@@ -23,6 +23,7 @@ import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.Backup
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Delete
+import androidx.compose.material.icons.rounded.Folder
 import androidx.compose.material.icons.rounded.Restore
 import androidx.compose.material.icons.rounded.Shield
 import androidx.compose.material.icons.rounded.Visibility
@@ -83,6 +84,7 @@ fun ToolsScreen(
     selfName: String = "",
     selfAvatar: String = "",
     onOpenProfileSettings: () -> Unit = {},
+    onOpenFileManager: () -> Unit = {},
     onCancelReminder: (String) -> Unit = {},
     onUpdateAnti: ((AntiFeaturesConfig) -> AntiFeaturesConfig) -> Unit,
     onUpdateAi: ((AiConfig) -> AiConfig) -> Unit,
@@ -194,6 +196,23 @@ fun ToolsScreen(
                         subtitle = "Auto-save view-once media locally ($antiViewOnceCount unlocked)",
                         checked = powerState.anti.antiViewOnceEnabled,
                         onCheckedChange = { v -> onUpdateAnti { it.copy(antiViewOnceEnabled = v) } },
+                    )
+                }
+            }
+
+            // 1B. Dedicated In-App File Manager (Per-Contact & Per-Category)
+            item(key = "tools_file_manager") {
+                WaSectionCard(title = "In-App File Manager", icon = Icons.Rounded.Folder) {
+                    Text(
+                        text = "Browse all saved Photos, Videos, Voice Notes, Documents, View-Once, Status Vault & Call Recordings separately from live chats — filter by All Contacts or any specific contact.",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = WaColors.TextSecondary,
+                    )
+                    WaPrimaryButton(
+                        text = "Open File Manager",
+                        icon = Icons.Rounded.Folder,
+                        modifier = Modifier.fillMaxWidth(),
+                        onClick = onOpenFileManager,
                     )
                 }
             }

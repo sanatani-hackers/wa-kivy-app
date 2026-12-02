@@ -40,11 +40,14 @@ import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.Description
 import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.HighQuality
+import androidx.compose.material.icons.rounded.LocationOn
 import androidx.compose.material.icons.rounded.Pause
 import androidx.compose.material.icons.rounded.Person
 import androidx.compose.material.icons.rounded.PhotoLibrary
 import androidx.compose.material.icons.rounded.PlayArrow
+import androidx.compose.material.icons.rounded.Poll
 import androidx.compose.material.icons.rounded.Share
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
@@ -55,7 +58,10 @@ import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
+import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -116,6 +122,8 @@ internal fun AttachmentPickerSheet(
     onPickDocument: () -> Unit,
     onPickAudio: () -> Unit,
     onPickContact: () -> Unit,
+    onPickPoll: () -> Unit = {},
+    onPickLocation: () -> Unit = {},
 ) {
     ModalBottomSheet(
         onDismissRequest = onDismiss,
@@ -149,6 +157,15 @@ internal fun AttachmentPickerSheet(
             ) {
                 AttachmentOptionTile("Audio", Icons.Rounded.AudioFile, WaColors.Success, onPickAudio)
                 AttachmentOptionTile("Contact", Icons.Rounded.Person, WaColors.Secondary, onPickContact)
+                AttachmentOptionTile("Poll", Icons.Rounded.Poll, WaColors.Primary, onPickPoll)
+            }
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceEvenly,
+            ) {
+                AttachmentOptionTile("Location", Icons.Rounded.LocationOn, WaColors.Danger, onPickLocation)
+                Spacer(Modifier.width(76.dp))
                 Spacer(Modifier.width(76.dp))
             }
 
@@ -839,4 +856,153 @@ internal fun FullscreenMediaViewerDialog(
             }
         }
     }
+}
+
+@Composable
+internal fun PollComposerDialog(
+    onDismiss: () -> Unit,
+    onSendPoll: (question: String, options: List<String>, allowMultiple: Boolean) -> Unit,
+) {
+    var question by remember { mutableStateOf("") }
+    var opt1 by remember { mutableStateOf("") }
+    var opt2 by remember { mutableStateOf("") }
+    var opt3 by remember { mutableStateOf("") }
+    var opt4 by remember { mutableStateOf("") }
+    var allowMultiple by remember { mutableStateOf(true) }
+
+    val cleanOpts = listOf(opt1, opt2, opt3, opt4).map { it.trim() }.filter { it.isNotEmpty() }.distinct()
+    val valid = question.trim().isNotEmpty() && cleanOpts.size >= 2
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        containerColor = WaColors.SurfaceElevated,
+        titleContentColor = WaColors.TextPrimary,
+        title = { Text("Create Poll") },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                OutlinedTextField(
+                    value = question,
+                    onValueChange = { question = it },
+                    label = { Text("Question") },
+                    singleLine = true,
+                    shape = RoundedCornerShape(WaShapes.InputRadius),
+                )
+                OutlinedTextField(
+                    value = opt1,
+                    onValueChange = { opt1 = it },
+                    label = { Text("Option 1") },
+                    singleLine = true,
+                    shape = RoundedCornerShape(WaShapes.InputRadius),
+                )
+                OutlinedTextField(
+                    value = opt2,
+                    onValueChange = { opt2 = it },
+                    label = { Text("Option 2") },
+                    singleLine = true,
+                    shape = RoundedCornerShape(WaShapes.InputRadius),
+                )
+                OutlinedTextField(
+                    value = opt3,
+                    onValueChange = { opt3 = it },
+                    label = { Text("Option 3 (optional)") },
+                    singleLine = true,
+                    shape = RoundedCornerShape(WaShapes.InputRadius),
+                )
+                OutlinedTextField(
+                    value = opt4,
+                    onValueChange = { opt4 = it },
+                    label = { Text("Option 4 (optional)") },
+                    singleLine = true,
+                    shape = RoundedCornerShape(WaShapes.InputRadius),
+                )
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                ) {
+                    Text("Allow multiple answers", style = MaterialTheme.typography.bodyMedium, color = WaColors.TextPrimary)
+                    Switch(
+                        checked = allowMultiple,
+                        onCheckedChange = { allowMultiple = it },
+                        colors = SwitchDefaults.colors(checkedThumbColor = WaColors.ButtonText, checkedTrackColor = WaColors.Primary),
+                    )
+                }
+            }
+        },
+        confirmButton = {
+            TextButton(
+                enabled = valid,
+                onClick = { onSendPoll(question.trim(), cleanOpts, allowMultiple) },
+            ) { Text("Send Poll", color = WaColors.Primary) }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) { Text("Cancel", color = WaColors.TextSecondary) }
+        },
+    )
+}
+
+@Composable
+internal fun LocationComposerDialog(
+    onDismiss: () -> Unit,
+    onSendLocation: (lat: Double, lng: Double, name: String, address: String) -> Unit,
+) {
+    var placeName by remember { mutableStateOf("") }
+    var address by remember { mutableStateOf("") }
+    var latText by remember { mutableStateOf("28.6139") }
+    var lngText by remember { mutableStateOf("77.2090") }
+    val lat = latText.trim().toDoubleOrNull()
+    val lng = lngText.trim().toDoubleOrNull()
+    val valid = lat != null && lng != null && lat in -90.0..90.0 && lng in -180.0..180.0
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        containerColor = WaColors.SurfaceElevated,
+        titleContentColor = WaColors.TextPrimary,
+        title = { Text("Share Location") },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                OutlinedTextField(
+                    value = placeName,
+                    onValueChange = { placeName = it },
+                    label = { Text("Place name") },
+                    singleLine = true,
+                    shape = RoundedCornerShape(WaShapes.InputRadius),
+                )
+                OutlinedTextField(
+                    value = address,
+                    onValueChange = { address = it },
+                    label = { Text("Address / note") },
+                    singleLine = true,
+                    shape = RoundedCornerShape(WaShapes.InputRadius),
+                )
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlinedTextField(
+                        value = latText,
+                        onValueChange = { latText = it },
+                        label = { Text("Latitude") },
+                        singleLine = true,
+                        modifier = Modifier.weight(1f),
+                        shape = RoundedCornerShape(WaShapes.InputRadius),
+                    )
+                    OutlinedTextField(
+                        value = lngText,
+                        onValueChange = { lngText = it },
+                        label = { Text("Longitude") },
+                        singleLine = true,
+                        modifier = Modifier.weight(1f),
+                        shape = RoundedCornerShape(WaShapes.InputRadius),
+                    )
+                }
+            }
+        },
+        confirmButton = {
+            TextButton(
+                enabled = valid,
+                onClick = { onSendLocation(lat!!, lng!!, placeName.trim(), address.trim()) },
+            ) { Text("Send Location", color = WaColors.Primary) }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) { Text("Cancel", color = WaColors.TextSecondary) }
+        },
+    )
 }

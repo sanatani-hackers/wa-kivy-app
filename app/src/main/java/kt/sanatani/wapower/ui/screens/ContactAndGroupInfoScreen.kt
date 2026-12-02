@@ -1,6 +1,9 @@
 package kt.sanatani.wapower.ui.screens
 
 import android.net.Uri
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.PickVisualMediaRequest
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -34,15 +37,18 @@ import androidx.compose.material.icons.automirrored.rounded.VolumeUp
 import androidx.compose.material.icons.rounded.AudioFile
 import androidx.compose.material.icons.rounded.Block
 import androidx.compose.material.icons.rounded.Call
+import androidx.compose.material.icons.rounded.CameraAlt
 import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.Description
 import androidx.compose.material.icons.rounded.Edit
+import androidx.compose.material.icons.rounded.Folder
 import androidx.compose.material.icons.rounded.History
 import androidx.compose.material.icons.rounded.Link
 import androidx.compose.material.icons.rounded.PersonAdd
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Search
+import androidx.compose.material.icons.rounded.Share
 import androidx.compose.material.icons.rounded.Star
 import androidx.compose.material.icons.rounded.Timer
 import androidx.compose.material.icons.rounded.Videocam
@@ -141,6 +147,11 @@ fun ContactAndGroupInfoScreen(
     onSetGroupTopic: suspend (String, String) -> Result<Unit>,
     onSetGroupAnnounce: suspend (Boolean) -> Result<Unit>,
     onSetGroupLocked: suspend (Boolean) -> Result<Unit>,
+    onSetGroupPhoto: suspend (Uri) -> Result<String> = { Result.failure(IllegalStateException("Unavailable")) },
+    onSetGroupJoinApproval: suspend (Boolean) -> Result<Unit> = { Result.failure(IllegalStateException("Unavailable")) },
+    onSetGroupMemberAddAdminOnly: suspend (Boolean) -> Result<Unit> = { Result.failure(IllegalStateException("Unavailable")) },
+    onExportChat: suspend () -> Result<File> = { Result.failure(IllegalStateException("Unavailable")) },
+    onOpenFileManager: (String) -> Unit = {},
     onLeaveGroup: suspend () -> Result<Unit>,
     onOpenPrivateChat: (String) -> Unit,
     onJumpToMessage: (String) -> Unit,
@@ -149,14 +160,27 @@ fun ContactAndGroupInfoScreen(
     val clipboard = LocalClipboardManager.current
     val uriHandler = LocalUriHandler.current
     val scope = rememberCoroutineScope()
+    var statusNotice by remember { mutableStateOf<String?>(null) }
+    var joinApprovalToggle by remember(chatJid) { mutableStateOf(false) }
+    var memberAddAdminToggle by remember(chatJid) { mutableStateOf(false) }
+
+    val groupPhotoPicker = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.PickVisualMedia()
+    ) { uri ->
+        if (uri != null) {
+            scope.launch {
+                onSetGroupPhoto(uri)
+                    .onSuccess { statusNotice = "Group icon updated" }
+                    .onFailure { statusNotice = it.message ?: "Group icon update failed" }
+            }
+        }
+    }
 
     val isGroup = remember(chatJid) { chatJid.endsWith("@g.us") }
     val cleanChatJid = remember(chatJid) { normalizeJid(chatJid) }
     val displayTitle = chatRow?.displayName ?: WaDisplayFormatter.resolveDisplayName("", chatJid)
     val subtitlePhone = WaDisplayFormatter.formatPhoneDisplay(chatJid)
     val isBlocked = cleanChatJid in blockedJids
-
-    var statusNotice by remember { mutableStateOf<String?>(null) }
     var fetchedAbout by remember(chatJid) { mutableStateOf(chatRow?.contactAbout.orEmpty()) }
     var groupInfo by remember(chatJid) { mutableStateOf<GroupInfoUi?>(null) }
     var loadingGroup by remember(chatJid) { mutableStateOf(false) }
@@ -542,8 +566,94 @@ fun ContactAndGroupInfoScreen(
                             subtitle = if (starredMessages.isEmpty()) "None" else "${starredMessages.size} starred",
                             onClick = { showStarredSheet = true },
                         )
+                        HorizontalDivider(color = WaColors.Divider)
+                        InfoSettingRow(
+                            icon = Icons.Rounded.Folder,
+                            title = "Saved files for this chat",
+                            subtitle = "Filter in In-App File Manager",
+                            onClick = { onOpenFileManager(cleanChatJid) },
+                        )
+                        HorizontalDivider(color = WaColors.Divider)
+                        InfoSettingRow(
+                            icon = Icons.Rounded.Share,
+                            title = "Export chat (.txt)",
+                            subtitle = "Generate readable message transcript & share",
+                            onClick = {
+                                scope.launch {
+                                    onExportChat()
+                                        .onSuccess { f ->
+                                            MediaAttachmentHelper.shareLocalMedia(context, f, "text/plain")
+                                                .onFailure { statusNotice = it.message ?: "Share failed" }
+                                        }
+                                        .onFailure { statusNotice = it.message ?: "Export failed" }
+                                }
+                            },
+                        )
                         if (isGroup && groupInfo?.iAmAdmin == true) {
                             val gi = groupInfo!!
+                            HorizontalDivider(color = WaColors.Divider)
+                            InfoSettingRow(
+                                icon = Icons.Rounded.CameraAlt,
+                                title = "Change group icon",
+                                subtitle = "Pick square photo (auto-converted to JPEG)",
+                                onClick = {
+                                    groupPhotoPicker.launch(
+                                        PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
+                                    )
+                                },
+                            )
+                            HorizontalDivider(color = WaColors.Divider)
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .heightIn(min = 56.dp)
+                                    .padding(vertical = 8.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                            ) {
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text("Approve new members", style = MaterialTheme.typography.bodyLarge, color = WaColors.TextPrimary)
+                                    Text("Admins must approve join requests", style = MaterialTheme.typography.labelMedium, color = WaColors.TextSecondary)
+                                }
+                                Switch(
+                                    checked = joinApprovalToggle,
+                                    onCheckedChange = { enabled ->
+                                        joinApprovalToggle = enabled
+                                        scope.launch {
+                                            onSetGroupJoinApproval(enabled)
+                                                .onSuccess { statusNotice = if (enabled) "Join approval enabled" else "Join approval disabled" }
+                                                .onFailure { statusNotice = it.message ?: "Update failed" }
+                                        }
+                                    },
+                                    colors = SwitchDefaults.colors(checkedThumbColor = WaColors.ButtonText, checkedTrackColor = WaColors.Primary),
+                                )
+                            }
+                            HorizontalDivider(color = WaColors.Divider)
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .heightIn(min = 56.dp)
+                                    .padding(vertical = 8.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                            ) {
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text("Only admins can add members", style = MaterialTheme.typography.bodyLarge, color = WaColors.TextPrimary)
+                                    Text("Restrict member additions to admins", style = MaterialTheme.typography.labelMedium, color = WaColors.TextSecondary)
+                                }
+                                Switch(
+                                    checked = memberAddAdminToggle,
+                                    onCheckedChange = { adminOnly ->
+                                        memberAddAdminToggle = adminOnly
+                                        scope.launch {
+                                            onSetGroupMemberAddAdminOnly(adminOnly)
+                                                .onSuccess { statusNotice = if (adminOnly) "Admin-only add enabled" else "All members can add" }
+                                                .onFailure { statusNotice = it.message ?: "Update failed" }
+                                        }
+                                    },
+                                    colors = SwitchDefaults.colors(checkedThumbColor = WaColors.ButtonText, checkedTrackColor = WaColors.Primary),
+                                )
+                            }
                             HorizontalDivider(color = WaColors.Divider)
                             Row(
                                 modifier = Modifier

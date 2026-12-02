@@ -2,6 +2,22 @@
 
 All notable changes to **WA power** (`kt.sanatani.wapower`) are documented here following [VERSIONING.md](../VERSIONING.md).
 
+## [0.9.0] - 2026-12-02 (versionCode 10)
+### Added
+- **In-App File Manager (`WaFileManager` + `InAppFileManagerDialog`):**
+  - Dedicated standalone file browser accessible from **Tools**, **Settings → Storage & File Manager**, **Contact/Group Info**, and **Status Vault** banner.
+  - Shows total saved storage + ranked **per-contact filter chips** (`All Contacts` or any single contact with MB + file count) and **category filters** (`All | Photos | Videos | Voice & Audio | Documents | Status Vault | View-Once | Call Recordings`), plus search, open/share, single delete, and bulk filtered cleanup.
+  - **Real-Time UI Separation:** Expired/older archived Status Vault updates (`> 24h`) and historical saved media stay out of the main live feed (`UpdatesScreen` / `ChatsScreen`) and remain neatly organized inside the In-App File Manager.
+- **Full Feature Expansion from `NeonizeBridge` + E2E Protobuf:**
+  - **Pin Message (`pinMessage`):** Pin messages (`24h / 7d / 30d`) / Unpin from Message Actions + sticky gold Pinned Message banner in `ChatDetailScreen`.
+  - **Polls & Static Location (`PollCreationMessageV3` & `LocationMessage`):** Create & render multi/single-choice polls and location pin cards (`Open Maps`) directly from the chat attachment sheet.
+  - **Group Admin Expansion (`setGroupPhoto`, `setGroupJoinApprovalMode`, `setGroupMemberAddMode`):** Admins can change group icon (auto-normalized 640x640 JPEG), require new-member join approval, and restrict member additions to admins.
+  - **Account, Privacy & Utilities:** Global **Starred Messages** list, **Export Chat (`.txt`)** via Android ShareSheet, **Default Message Timer** (`setDefaultDisappearingTimer`), **Resolve Contact QR link** (`resolveContactQrLink`), **Message Yourself (`You`)**, **Group `@` Mention Autocomplete**, and **`"Read more"`** long-text collapse (`> 900` chars).
+
+### Fixed
+- **Hidden Vault Biometrics (`AndroidManifest.xml`):** Added missing `android.permission.USE_BIOMETRIC` and `USE_FINGERPRINT` permissions so `BiometricPrompt` unlocks Hidden Vault without security errors.
+- **Profile & Group DP `"file is not an image"` Fix (`MediaAttachmentHelper.prepareAvatarJpeg`):** Decodes images with orientation handling (`ImageDecoder` on API 28+), flattens alpha onto opaque canvas, center-crops to `640x640`, and re-encodes fresh baseline JPEG (`< 220 KB`) matching WhatsApp's `w:profile:picture` validation.
+
 ## [0.8.0] - 2026-12-02 (versionCode 9)
 ### Changed
 - **Final Mobile UI/UX Audit & WhatsApp Spec Parity Polish (`WaUxPolishHelper` + `WaDraftStore`):**

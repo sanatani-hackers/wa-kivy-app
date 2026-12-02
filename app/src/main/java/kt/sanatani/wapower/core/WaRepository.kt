@@ -46,11 +46,17 @@ import kt.sanatani.wapower.proto.waE2E.WAWebProtobufsE2E.ContextInfo
 import kt.sanatani.wapower.proto.waE2E.WAWebProtobufsE2E.DocumentMessage
 import kt.sanatani.wapower.proto.waE2E.WAWebProtobufsE2E.ExtendedTextMessage
 import kt.sanatani.wapower.proto.waE2E.WAWebProtobufsE2E.ImageMessage
+import kt.sanatani.wapower.proto.waE2E.WAWebProtobufsE2E.LocationMessage
 import kt.sanatani.wapower.proto.waE2E.WAWebProtobufsE2E.Message as E2EMessage
+import kt.sanatani.wapower.proto.waE2E.WAWebProtobufsE2E.PollCreationMessage
 import kt.sanatani.wapower.proto.waE2E.WAWebProtobufsE2E.ProtocolMessage
 import kt.sanatani.wapower.proto.waE2E.WAWebProtobufsE2E.VideoMessage
 import org.json.JSONObject
 import java.io.File
+import java.security.SecureRandom
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
 import java.util.UUID
 import java.util.concurrent.ConcurrentHashMap
 
@@ -2011,9 +2017,9 @@ class WaRepository(
         if (!NeonizeBridge.isConnected(sessionUuid)) {
             return@withContext Result.failure(IllegalStateException("WhatsApp not connected"))
         }
-        val prepared = MediaAttachmentHelper.prepareImageBytes(appContext, uri, hdQuality = false)
-            ?: return@withContext Result.failure(IllegalStateException("Failed to prepare photo"))
-        NeonizeBridge.setProfilePhoto(sessionUuid, prepared.bytes).also { res ->
+        val jpegBytes = MediaAttachmentHelper.prepareAvatarJpeg(appContext, uri, sizePx = 640)
+            ?: return@withContext Result.failure(IllegalStateException("Could not decode image file"))
+        NeonizeBridge.setProfilePhoto(sessionUuid, jpegBytes).also { res ->
             if (res.isSuccess && selfJidRaw.isNotBlank()) {
                 fetchContactInfoAndRefresh(selfJidRaw)
             }
@@ -2331,6 +2337,262 @@ class WaRepository(
         val err = NeonizeBridge.leaveGroup(sessionUuid, gJid)
         if (!err.isNullOrBlank()) return@withContext Result.failure(IllegalStateException(err))
         Result.success(Unit)
+    }
+
+    suspend fun updateGroupPhoto(groupJidRaw: String, uri: Uri): Result<String> = withContext(Dispatchers.IO) {
+        val gJid = normalizeJid(groupJidRaw)
+        if (!gJid.endsWith("@g.us")) return@withContext Result.failure(IllegalArgumentException("Not a group"))
+        if (!NeonizeBridge.isConnected(sessionUuid)) {
+            return@withContext Result.failure(IllegalStateException("WhatsApp not connected"))
+        }
+        val jpegBytes = MediaAttachmentHelper.prepareAvatarJpeg(appContext, uri, sizePx = 640)
+            ?: return@withContext Result.failure(IllegalStateException("Could not decode image file"))
+        NeonizeBridge.setGroupPhoto(sessionUuid, gJid, jpegBytes)
+    }
+
+    suspend fun setGroupJoinApproval(groupJidRaw: String, requireApproval: Boolean): Result<Unit> =
+        withContext(Dispatchers.IO) {
+            val gJid = normalizeJid(groupJidRaw)
+            if (!NeonizeBridge.isConnected(sessionUuid)) {
+                return@withContext Result.failure(IllegalStateException("WhatsApp not connected"))
+            }
+            val err = NeonizeBridge.setGroupJoinApprovalMode(sessionUuid, gJid, requireApproval)
+            if (!err.isNullOrBlank()) Result.failure(IllegalStateException(err)) else Result.success(Unit)
+        }
+
+    suspend fun setGroupMemberAddMode(groupJidRaw: String, adminOnly: Boolean): Result<Unit> =
+        withContext(Dispatchers.IO) {
+            val gJid = normalizeJid(groupJidRaw)
+            if (!NeonizeBridge.isConnected(sessionUuid)) {
+                return@withContext Result.failure(IllegalStateException("WhatsApp not connected"))
+            }
+            val wire = if (adminOnly) "admin_add" else "all_member_add"
+            val err = NeonizeBridge.setGroupMemberAddMode(sessionUuid, gJid, wire)
+            if (!err.isNullOrBlank()) Result.failure(IllegalStateException(err)) else Result.success(Unit)
+        }
+
+    suspend fun setDefaultDisappearingTimer(durationSec: Long): Result<Unit> =
+        withContext(Dispatchers.IO) {
+            if (!NeonizeBridge.isConnected(sessionUuid)) {
+                return@withContext Result.failure(IllegalStateException("WhatsApp not connected"))
+            }
+            val err = NeonizeBridge.setDefaultDisappearingTimer(sessionUuid, durationSec)
+            if (!err.isNullOrBlank()) Result.failure(IllegalStateException(err)) else Result.success(Unit)
+        }
+
+    suspend fun resolveAndOpenQrContact(rawInput: String): Result<String> =
+        withContext(Dispatchers.IO) {
+            if (!NeonizeBridge.isConnected(sessionUuid)) {
+                return@withContext Result.failure(IllegalStateException("WhatsApp not connected"))
+            }
+            val code = rawInput.trim()
+                .substringAfter("wa.me/qr/", rawInput.trim())
+                .substringBefore('?')
+                .trim()
+            if (code.isBlank()) return@withContext Result.failure(IllegalArgumentException("Enter a WhatsApp QR code"))
+            val target = NeonizeBridge.resolveContactQrLink(sessionUuid, code).getOrElse {
+                return@withContext Result.failure(it)
+            }
+            val jid = normalizeJid(if (target.hasJID()) NeonizeBridge.jidToString(target.jid) else "")
+            if (jid.isBlank()) return@withContext Result.failure(IllegalStateException("No contact found for QR code"))
+            val push = target.pushName.trim()
+            db.contactDao().upsertContact(jidRaw = jid, pushName = push)
+            db.chatDao().upsertChat(jidRaw = jid, name = push.ifBlank { null }, isGroup = jid.endsWith("@g.us"))
+            Result.success(jid)
+        }
+
+    suspend fun pinChatMessage(
+        chatJidRaw: String,
+        senderIdRaw: String,
+        messageId: String,
+        durationSeconds: Int,
+        preview: String,
+        senderLabel: String,
+    ): Result<Unit> = withContext(Dispatchers.IO) {
+        val chatJid = normalizeJid(chatJidRaw)
+        if (!NeonizeBridge.isConnected(sessionUuid)) {
+            return@withContext Result.failure(IllegalStateException("WhatsApp not connected"))
+        }
+        NeonizeBridge.pinMessage(sessionUuid, chatJid, normalizeJid(senderIdRaw), messageId, durationSeconds)
+            .getOrElse { return@withContext Result.failure(it) }
+        WaPinnedMessageStore.pin(chatJid, messageId, preview, senderLabel, durationSeconds)
+        Result.success(Unit)
+    }
+
+    suspend fun sendPollMessage(
+        chatJidRaw: String,
+        question: String,
+        options: List<String>,
+        allowMultiple: Boolean,
+    ): Result<String> = withContext(Dispatchers.IO) {
+        val chatJid = normalizeJid(chatJidRaw)
+        val cleanQ = question.trim()
+        val cleanOpts = options.map { it.trim() }.filter { it.isNotEmpty() }.distinct().take(12)
+        if (cleanQ.isBlank() || cleanOpts.size < 2) {
+            return@withContext Result.failure(IllegalArgumentException("Enter a question and at least 2 options"))
+        }
+        if (!syncMachine.awaitReady(5000L) || !NeonizeBridge.isConnected(sessionUuid)) {
+            return@withContext Result.failure(IllegalStateException("WhatsApp not connected"))
+        }
+        val keyBytes = ByteArray(32).also { SecureRandom().nextBytes(it) }
+        val pollBuilder = PollCreationMessage.newBuilder()
+            .setEncKey(ByteString.copyFrom(keyBytes))
+            .setName(cleanQ)
+            .setSelectableOptionsCount(if (allowMultiple) cleanOpts.size else 1)
+        cleanOpts.forEach { opt ->
+            pollBuilder.addOptions(PollCreationMessage.Option.newBuilder().setOptionName(opt).build())
+        }
+        val e2eMsg = E2EMessage.newBuilder()
+            .setPollCreationMessageV3(pollBuilder.build())
+            .build()
+        val resp = NeonizeBridge.sendMessage(sessionUuid, chatJid, e2eMsg).getOrElse {
+            return@withContext Result.failure(it)
+        }
+        val msgId = resp.id.ifBlank { "poll_${System.currentTimeMillis()}" }
+        val ts = MessagePayloadExtractor.normalizeTimestampSec(resp.timestamp)
+            .takeIf { it > 0L } ?: (System.currentTimeMillis() / 1000L)
+        val encodedBody = WaPollHelper.encode(cleanQ, cleanOpts, allowMultiple)
+        db.messageDao().upsertMessage(
+            MessageEntity(
+                id = msgId,
+                chatId = chatJid,
+                senderId = "me",
+                fromMe = true,
+                ts = ts,
+                msgType = "poll",
+                body = encodedBody,
+                mediaMime = "application/vnd.wapower.poll",
+                receiptStatus = "sent",
+                senderPlatform = WaDisplayFormatter.inferSenderPlatform(msgId),
+            )
+        )
+        db.chatDao().upsertChat(jidRaw = chatJid, lastMsgId = msgId, lastPreview = "Poll: $cleanQ", lastTs = ts)
+        Result.success(msgId)
+    }
+
+    suspend fun sendLocationMessage(
+        chatJidRaw: String,
+        latitude: Double,
+        longitude: Double,
+        name: String,
+        address: String,
+    ): Result<String> = withContext(Dispatchers.IO) {
+        val chatJid = normalizeJid(chatJidRaw)
+        if (!syncMachine.awaitReady(5000L) || !NeonizeBridge.isConnected(sessionUuid)) {
+            return@withContext Result.failure(IllegalStateException("WhatsApp not connected"))
+        }
+        val cleanName = name.trim().ifBlank { "Pinned Location" }
+        val cleanAddr = address.trim()
+        val locBuilder = LocationMessage.newBuilder()
+            .setDegreesLatitude(latitude)
+            .setDegreesLongitude(longitude)
+            .setName(cleanName)
+        if (cleanAddr.isNotBlank()) locBuilder.setAddress(cleanAddr)
+        val e2eMsg = E2EMessage.newBuilder()
+            .setLocationMessage(locBuilder.build())
+            .build()
+        val resp = NeonizeBridge.sendMessage(sessionUuid, chatJid, e2eMsg).getOrElse {
+            return@withContext Result.failure(it)
+        }
+        val msgId = resp.id.ifBlank { "loc_${System.currentTimeMillis()}" }
+        val ts = MessagePayloadExtractor.normalizeTimestampSec(resp.timestamp)
+            .takeIf { it > 0L } ?: (System.currentTimeMillis() / 1000L)
+        val encodedBody = WaLocationHelper.encode(latitude, longitude, cleanName, cleanAddr)
+        db.messageDao().upsertMessage(
+            MessageEntity(
+                id = msgId,
+                chatId = chatJid,
+                senderId = "me",
+                fromMe = true,
+                ts = ts,
+                msgType = "location",
+                body = encodedBody,
+                mediaMime = "application/vnd.wapower.location",
+                receiptStatus = "sent",
+                senderPlatform = WaDisplayFormatter.inferSenderPlatform(msgId),
+            )
+        )
+        db.chatDao().upsertChat(jidRaw = chatJid, lastMsgId = msgId, lastPreview = "Location: $cleanName", lastTs = ts)
+        Result.success(msgId)
+    }
+
+    suspend fun exportChatTranscript(chatJidRaw: String, chatTitle: String): Result<File> =
+        withContext(Dispatchers.IO) {
+            runCatching {
+                val jid = normalizeJid(chatJidRaw)
+                val msgs = db.messageDao().getMessagesForChat(jid)
+                val sdf = SimpleDateFormat("yyyy-MM-dd HH:mm", Locale.getDefault())
+                val sb = StringBuilder()
+                sb.append("WA power Chat Export: ").append(chatTitle.ifBlank { jid }).append('\n')
+                sb.append("Messages: ").append(msgs.size).append("\n\n")
+                for (m in msgs) {
+                    val whenStr = if (m.ts > 0L) sdf.format(Date(m.ts * 1000L)) else "-"
+                    val who = if (m.fromMe) "You" else m.senderId.substringBefore('@')
+                    val txt = when (m.msgType) {
+                        "poll" -> WaPollHelper.decode(m.body)?.let { "Poll: ${it.question} [${it.options.joinToString(" | ")}]" } ?: m.body
+                        "location" -> WaLocationHelper.decode(m.body)?.let { "Location: ${it.name} (${it.latitude}, ${it.longitude})" } ?: m.body
+                        else -> m.body
+                    }
+                    sb.append('[').append(whenStr).append("] ").append(who).append(": ").append(txt).append('\n')
+                }
+                val dir = File(appContext.cacheDir, "exports").apply { mkdirs() }
+                val safe = jid.substringBefore('@').replace(Regex("[^a-zA-Z0-9_-]"), "_").ifBlank { "chat" }
+                val out = File(dir, "wa_export_$safe.txt")
+                out.writeText(sb.toString())
+                out
+            }
+        }
+
+    suspend fun computeStorageUsageByChat(): List<ChatStorageUsage> = withContext(Dispatchers.IO) {
+        val mediaMsgs = db.messageDao().getMessagesWithMedia()
+        val grouped = HashMap<String, MutableList<MessageEntity>>()
+        for (m in mediaMsgs) {
+            grouped.getOrPut(m.chatId) { mutableListOf() }.add(m)
+        }
+        val rows = mutableListOf<ChatStorageUsage>()
+        for ((jid, list) in grouped) {
+            var totalBytes = 0L
+            var count = 0
+            for (m in list) {
+                val f = File(m.mediaPath)
+                if (f.exists()) {
+                    totalBytes += f.length()
+                    count++
+                }
+            }
+            if (totalBytes > 0L) {
+                val chat = db.chatDao().getByJid(jid)
+                val ct = db.contactDao().getByJid(jid)
+                val name = WaDisplayFormatter.resolveDisplayName(
+                    chat?.name.orEmpty(),
+                    jid,
+                    contactFullName = ct?.fullName,
+                    contactPushName = ct?.pushName,
+                    contactPhone = ct?.phone,
+                )
+                rows += ChatStorageUsage(jid, name, totalBytes, count)
+            }
+        }
+        rows.sortedByDescending { it.mediaBytes }
+    }
+
+    suspend fun clearChatMediaLocal(chatJidRaw: String): Result<Long> = withContext(Dispatchers.IO) {
+        runCatching {
+            val jid = normalizeJid(chatJidRaw)
+            val msgs = db.messageDao().getMessagesForChat(jid)
+            var freed = 0L
+            for (m in msgs) {
+                if (m.mediaPath.isNotBlank()) {
+                    val f = File(m.mediaPath)
+                    if (f.exists()) {
+                        freed += f.length()
+                        runCatching { f.delete() }
+                    }
+                    db.messageDao().updateMediaPath(m.id, "", m.mediaMime)
+                }
+            }
+            freed
+        }
     }
 
     private suspend fun handleJoinedGroupEvent(payload: ByteArray) {

@@ -76,6 +76,7 @@ import androidx.compose.material.icons.rounded.Info
 import androidx.compose.material.icons.rounded.KeyboardArrowDown
 import androidx.compose.material.icons.rounded.KeyboardArrowUp
 import androidx.compose.material.icons.rounded.Link
+import androidx.compose.material.icons.rounded.LocationOn
 import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.Mic
 import androidx.compose.material.icons.rounded.MoreVert
@@ -83,6 +84,8 @@ import androidx.compose.material.icons.rounded.MusicNote
 import androidx.compose.material.icons.rounded.Pause
 import androidx.compose.material.icons.rounded.PhotoLibrary
 import androidx.compose.material.icons.rounded.PlayArrow
+import androidx.compose.material.icons.rounded.Poll
+import androidx.compose.material.icons.rounded.PushPin
 import androidx.compose.material.icons.rounded.Schedule
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.SentimentSatisfiedAlt
@@ -152,6 +155,9 @@ import kt.sanatani.wapower.core.VoiceNoteWaveformHelper
 import kt.sanatani.wapower.core.VoicePlaybackState
 import kt.sanatani.wapower.core.WaDisplayFormatter
 import kt.sanatani.wapower.core.WaDraftStore
+import kt.sanatani.wapower.core.WaLocationHelper
+import kt.sanatani.wapower.core.WaPinnedMessageStore
+import kt.sanatani.wapower.core.WaPollHelper
 import kt.sanatani.wapower.core.WaUxPolishHelper
 import kt.sanatani.wapower.db.ChatListRow
 import kt.sanatani.wapower.db.ContactEntity
@@ -160,6 +166,7 @@ import kt.sanatani.wapower.db.ScheduledMessageEntity
 import kt.sanatani.wapower.db.normalizeJid
 import kt.sanatani.wapower.ui.components.WaAnimatedSection
 import kt.sanatani.wapower.ui.components.WaAvatar
+import kt.sanatani.wapower.ui.components.WaFilterChip
 import kt.sanatani.wapower.ui.components.WaMarkdown
 import kt.sanatani.wapower.ui.components.dayBucketKey
 import kt.sanatani.wapower.ui.components.formatDateDividerLabel
@@ -213,6 +220,15 @@ fun ChatDetailScreen(
     onSendContact: suspend (String, String) -> Result<String> = { _, _ ->
         Result.failure(IllegalStateException("Contact share unavailable"))
     },
+    onSendPoll: suspend (String, List<String>, Boolean) -> Result<String> = { _, _, _ ->
+        Result.failure(IllegalStateException("Polls unavailable"))
+    },
+    onSendLocation: suspend (Double, Double, String, String) -> Result<String> = { _, _, _, _ ->
+        Result.failure(IllegalStateException("Location unavailable"))
+    },
+    onPinMessage: suspend (String, String, Int, String, String) -> Result<Unit> = { _, _, _, _, _ ->
+        Result.failure(IllegalStateException("Pin unavailable"))
+    },
     onDownloadMedia: suspend (String) -> Result<String>,
     onSendReaction: suspend (String, String, String) -> Unit,
     onMarkReadManual: () -> Unit,
@@ -249,7 +265,13 @@ fun ChatDetailScreen(
     var statusNotice by remember { mutableStateOf<String?>(null) }
     var showAttachSheet by remember { mutableStateOf(false) }
     var showContactShareSheet by remember { mutableStateOf(false) }
+    var showPollDialog by remember { mutableStateOf(false) }
+    var showLocationDialog by remember { mutableStateOf(false) }
     var stagedAttachment by remember { mutableStateOf<StagedAttachment?>(null) }
+    val pinnedMap by WaPinnedMessageStore.pinned.collectAsState()
+    val pinnedInfo = pinnedMap[normalizeJid(chatJid)]?.takeIf {
+        it.expiresAtSec > (System.currentTimeMillis() / 1000L)
+    }
     var pendingCameraOutput by remember { mutableStateOf<Pair<Uri, File>?>(null) }
 
     var inChatSearchOpen by rememberSaveable(chatJid) { mutableStateOf(initialSearchOpen) }
@@ -766,6 +788,51 @@ fun ChatDetailScreen(
                     }
                 }
                 HorizontalDivider(color = WaColors.Divider)
+                WaAnimatedSection(visible = pinnedInfo != null) {
+                    pinnedInfo?.let { pin ->
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .background(WaColors.Surface)
+                                .clickable { flashHighlightId = pin.msgId }
+                                .padding(horizontal = 14.dp, vertical = 8.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.PushPin,
+                                contentDescription = "Pinned",
+                                tint = WaColors.Primary,
+                                modifier = Modifier.size(16.dp),
+                            )
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = "Pinned • ${pin.senderLabel}",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = WaColors.Primary,
+                                    maxLines = 1,
+                                )
+                                Text(
+                                    text = pin.preview,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = WaColors.TextSecondary,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                            }
+                            IconButton(
+                                onClick = {
+                                    scope.launch {
+                                        onPinMessage(pin.msgId, "", 0, "", "")
+                                    }
+                                },
+                                modifier = Modifier.size(36.dp),
+                            ) {
+                                Icon(Icons.Rounded.Close, contentDescription = "Unpin", tint = WaColors.TextMuted, modifier = Modifier.size(16.dp))
+                            }
+                        }
+                    }
+                }
             }
         },
         bottomBar = {
@@ -909,6 +976,61 @@ fun ChatDetailScreen(
                                     Text(emoji, fontSize = 18.sp)
                                 }
                             }
+                        }
+                    }
+                }
+
+                // Group @mention autocomplete suggestions
+                val mentionSuggestions = remember(chatJid, inputText, messages, contactsByJid) {
+                    if (!chatJid.endsWith("@g.us")) {
+                        emptyList()
+                    } else {
+                        val atIdx = inputText.lastIndexOf('@')
+                        if (atIdx < 0) {
+                            emptyList()
+                        } else {
+                            val token = inputText.substring(atIdx + 1)
+                            if (token.contains(' ') || token.contains('\n')) {
+                                emptyList()
+                            } else {
+                                val q = token.lowercase()
+                                messages.asReversed()
+                                    .asSequence()
+                                    .filter { !it.fromMe && it.senderId.isNotBlank() }
+                                    .map { normalizeJid(it.senderId) }
+                                    .distinct()
+                                    .map { j -> j to resolvePersonName(j, "") }
+                                    .filter { (_, name) ->
+                                        name.isNotBlank() && (q.isEmpty() || name.lowercase().contains(q))
+                                    }
+                                    .take(6)
+                                    .toList()
+                            }
+                        }
+                    }
+                }
+                WaAnimatedSection(visible = mentionSuggestions.isNotEmpty()) {
+                    LazyRow(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .background(WaColors.Surface)
+                            .padding(vertical = 6.dp),
+                        contentPadding = PaddingValues(horizontal = 12.dp),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        items(mentionSuggestions, key = { "mnt_${it.first}" }) { (_, name) ->
+                            WaFilterChip(
+                                label = "@$name",
+                                selected = false,
+                                onClick = {
+                                    val atIdx = inputText.lastIndexOf('@')
+                                    if (atIdx >= 0) {
+                                        val next = inputText.substring(0, atIdx) + "@$name "
+                                        inputText = next
+                                        WaDraftStore.setDraft(chatJid, next)
+                                    }
+                                },
+                            )
                         }
                     }
                 }
@@ -1577,8 +1699,11 @@ fun ChatDetailScreen(
     }
 
     selectedMsgForSheet?.let { msg ->
+        val msgAuthor = if (msg.fromMe) "You" else resolvePersonName(msg.senderId, title)
+        val isPinned = pinnedInfo?.msgId == msg.id
         MessageActionsSheet(
             msg = msg,
+            isPinned = isPinned,
             onDismiss = { selectedMsgForSheet = null },
             onReact = { emoji ->
                 scope.launch { onSendReaction(msg.id, msg.senderId.ifBlank { chatJid }, emoji) }
@@ -1596,6 +1721,16 @@ fun ChatDetailScreen(
             onToggleStar = {
                 scope.launch { onToggleStar(msg.id, !msg.isStarred) }
                 selectedMsgForSheet = null
+            },
+            onPinDuration = { secs ->
+                selectedMsgForSheet = null
+                scope.launch {
+                    onPinMessage(msg.id, msg.senderId.ifBlank { chatJid }, secs, msg.body, msgAuthor)
+                        .onSuccess {
+                            statusNotice = if (secs <= 0) "Message unpinned" else "Message pinned"
+                        }
+                        .onFailure { statusNotice = it.message ?: "Pin failed" }
+                }
             },
             onForward = {
                 pendingForwardMsgs = listOf(msg)
@@ -1762,6 +1897,40 @@ fun ChatDetailScreen(
             onPickContact = {
                 showAttachSheet = false
                 showContactShareSheet = true
+            },
+            onPickPoll = {
+                showAttachSheet = false
+                showPollDialog = true
+            },
+            onPickLocation = {
+                showAttachSheet = false
+                showLocationDialog = true
+            },
+        )
+    }
+
+    if (showPollDialog) {
+        PollComposerDialog(
+            onDismiss = { showPollDialog = false },
+            onSendPoll = { q, opts, multi ->
+                showPollDialog = false
+                scope.launch {
+                    onSendPoll(q, opts, multi)
+                        .onFailure { err -> statusNotice = err.message ?: "Poll failed" }
+                }
+            },
+        )
+    }
+
+    if (showLocationDialog) {
+        LocationComposerDialog(
+            onDismiss = { showLocationDialog = false },
+            onSendLocation = { lat, lng, name, addr ->
+                showLocationDialog = false
+                scope.launch {
+                    onSendLocation(lat, lng, name, addr)
+                        .onFailure { err -> statusNotice = err.message ?: "Location failed" }
+                }
             },
         )
     }
@@ -2167,7 +2336,7 @@ private fun MessageBubbleRow(
                         }
                     }
 
-                    val hasAttachment = msg.msgType in setOf("image", "sticker", "video", "audio", "document", "contact")
+                    val hasAttachment = msg.msgType in setOf("image", "sticker", "video", "audio", "document", "contact", "poll", "location")
                     if (hasAttachment) {
                         MediaAttachmentBlock(
                             msg = msg,
@@ -2188,6 +2357,7 @@ private fun MessageBubbleRow(
                     }
                     val hideRedundantMediaCaption =
                         (msg.msgType == "contact" && !msg.isDeleted) ||
+                            (msg.msgType in setOf("poll", "location") && !msg.isDeleted) ||
                             (msg.msgType == "audio" && (displayText.startsWith("Voice Note") || displayText == "Audio"))
                     val showInlineMeta = displayText.isNotBlank() &&
                         !hideRedundantMediaCaption &&
@@ -2235,12 +2405,29 @@ private fun MessageBubbleRow(
                         }
                     } else {
                         if (displayText.isNotBlank() && !hideRedundantMediaCaption) {
-                            val richText = remember(displayText) { WaMarkdown.formatRich(displayText) }
+                            var textExpanded by remember(msg.id) { mutableStateOf(false) }
+                            val isLongText = displayText.length > 900
+                            val shownText = if (isLongText && !textExpanded) {
+                                displayText.take(900).trimEnd() + "..."
+                            } else {
+                                displayText
+                            }
+                            val richText = remember(shownText) { WaMarkdown.formatRich(shownText) }
                             Text(
                                 text = richText,
                                 style = MaterialTheme.typography.bodyLarge,
                                 color = WaColors.TextPrimary,
                             )
+                            if (isLongText && !textExpanded) {
+                                Text(
+                                    text = "Read more",
+                                    style = MaterialTheme.typography.labelLarge,
+                                    color = WaColors.Primary,
+                                    modifier = Modifier
+                                        .clickable { textExpanded = true }
+                                        .padding(top = 2.dp),
+                                )
+                            }
                         }
 
                         Row(
@@ -2421,6 +2608,102 @@ private fun MediaAttachmentBlock(
                 msg = msg,
                 onCopyPhone = onCopyContactPhone,
             )
+        }
+
+        msg.msgType == "poll" -> {
+            val poll = remember(msg.body) { WaPollHelper.decode(msg.body) }
+            Surface(
+                color = Color.Black.copy(alpha = 0.28f),
+                shape = RoundedCornerShape(WaShapes.InputRadius),
+                modifier = Modifier.fillMaxWidth(),
+            ) {
+                Column(
+                    modifier = Modifier.padding(12.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        Icon(Icons.Rounded.Poll, contentDescription = null, tint = WaColors.Primary, modifier = Modifier.size(18.dp))
+                        Text(
+                            text = poll?.question ?: "Poll",
+                            style = MaterialTheme.typography.titleSmall,
+                            color = WaColors.TextPrimary,
+                        )
+                    }
+                    Text(
+                        text = if (poll?.allowMultiple == true) "Select one or more" else "Select one",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = WaColors.TextSecondary,
+                    )
+                    poll?.options?.forEach { opt ->
+                        Surface(
+                            color = WaColors.Surface,
+                            shape = RoundedCornerShape(8.dp),
+                            modifier = Modifier.fillMaxWidth(),
+                        ) {
+                            Text(
+                                text = "• $opt",
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = WaColors.TextPrimary,
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                            )
+                        }
+                    }
+                }
+            }
+        }
+
+        msg.msgType == "location" -> {
+            val uriHandler = LocalUriHandler.current
+            val loc = remember(msg.body) { WaLocationHelper.decode(msg.body) }
+            Surface(
+                color = Color.Black.copy(alpha = 0.28f),
+                shape = RoundedCornerShape(WaShapes.InputRadius),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clickable(enabled = loc != null) {
+                        if (loc != null) {
+                            runCatching {
+                                uriHandler.openUri(WaLocationHelper.buildMapsUri(loc.latitude, loc.longitude, loc.name))
+                            }
+                        }
+                    },
+            ) {
+                Row(
+                    modifier = Modifier.padding(12.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    Icon(Icons.Rounded.LocationOn, contentDescription = "Location", tint = WaColors.Danger, modifier = Modifier.size(26.dp))
+                    Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                        Text(
+                            text = loc?.name?.ifBlank { null } ?: "Pinned Location",
+                            style = MaterialTheme.typography.titleSmall,
+                            color = WaColors.TextPrimary,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                        if (!loc?.address.isNullOrBlank()) {
+                            Text(
+                                text = loc?.address.orEmpty(),
+                                style = MaterialTheme.typography.bodySmall,
+                                color = WaColors.TextSecondary,
+                                maxLines = 2,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
+                        if (loc != null) {
+                            Text(
+                                text = "${"%.4f".format(loc.latitude)}, ${"%.4f".format(loc.longitude)} • Open Maps",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = WaColors.Primary,
+                            )
+                        }
+                    }
+                }
+            }
         }
 
         msg.msgType == "document" && hasLocalFile -> {

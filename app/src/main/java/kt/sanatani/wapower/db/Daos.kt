@@ -310,6 +310,12 @@ interface MessageDao {
     @Query("UPDATE messages SET media_path = :mediaPath, media_mime = CASE WHEN :mediaMime != '' THEN :mediaMime ELSE media_mime END WHERE id = :msgId")
     suspend fun updateMediaPath(msgId: String, mediaPath: String, mediaMime: String = "")
 
+    @Query("SELECT * FROM messages WHERE chat_id = :chatId ORDER BY ts ASC, id ASC")
+    suspend fun getMessagesForChat(chatId: String): List<MessageEntity>
+
+    @Query("SELECT * FROM messages WHERE media_path != ''")
+    suspend fun getMessagesWithMedia(): List<MessageEntity>
+
     @Query("DELETE FROM messages WHERE id = :id")
     suspend fun deleteById(id: String)
 
