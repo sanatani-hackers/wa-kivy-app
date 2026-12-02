@@ -37,12 +37,15 @@ import androidx.compose.material.icons.rounded.AirplanemodeActive
 import androidx.compose.material.icons.rounded.AirplanemodeInactive
 import androidx.compose.material.icons.rounded.Archive
 import androidx.compose.material.icons.rounded.Call
+import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.DeleteOutline
+import androidx.compose.material.icons.rounded.Dialpad
 import androidx.compose.material.icons.rounded.DoneAll
 import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.Fingerprint
+import androidx.compose.material.icons.rounded.GroupAdd
 import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.LockOpen
 import androidx.compose.material.icons.rounded.MarkChatUnread
@@ -146,6 +149,9 @@ fun ChatsScreen(
     onSearchMessagesGlobal: suspend (String) -> List<MessageEntity> = { emptyList() },
     onOpenQuickChat: (String) -> Unit = {},
     onQuickDialCall: (String, Boolean) -> Unit = { _, _ -> },
+    onCreateGroup: suspend (String, List<String>) -> Result<String> = { _, _ ->
+        Result.failure(IllegalStateException("Unavailable"))
+    },
     onDownloadStatusMedia: suspend (String) -> Result<String> = { Result.failure(IllegalStateException("Unavailable")) },
     onTogglePin: (String, Boolean) -> Unit,
     onToggleArchive: (String, Boolean) -> Unit,
@@ -532,7 +538,7 @@ fun ChatsScreen(
                 value = query,
                 onValueChange = { query = it },
                 placeholder = if (filter == ChatFilter.STATUS_VAULT) "Search saved statuses" else "Search chats and messages",
-                height = WaDimens.ButtonHeight,
+                height = 44.dp,
                 shape = RoundedCornerShape(WaShapes.PillRadius),
                 modifier = Modifier
                     .fillMaxWidth()
@@ -648,7 +654,7 @@ fun ChatsScreen(
                 } else {
                     LazyColumn(
                         modifier = Modifier.fillMaxSize(),
-                        contentPadding = PaddingValues(bottom = 88.dp),
+                        contentPadding = PaddingValues(bottom = 96.dp),
                     ) {
                         if (isGlobalMsgSearch && filteredChats.isNotEmpty()) {
                             item(key = "hdr_chats") {
@@ -746,20 +752,20 @@ fun ChatsScreen(
             }
         }
 
-        // One-handed thumb-zone Quick Chat / Call FAB
+        // WhatsApp MD3 Squircle New Chat FAB
         FloatingActionButton(
             onClick = { showQuickSheet = true },
             containerColor = WaColors.Primary,
             contentColor = WaColors.ButtonText,
-            shape = CircleShape,
-            elevation = FloatingActionButtonDefaults.elevation(defaultElevation = 2.dp),
+            shape = RoundedCornerShape(16.dp),
+            elevation = FloatingActionButtonDefaults.elevation(defaultElevation = 3.dp),
             modifier = Modifier
                 .align(Alignment.BottomEnd)
                 .padding(16.dp),
         ) {
             Icon(
                 imageVector = Icons.Rounded.AddComment,
-                contentDescription = "Quick chat or call",
+                contentDescription = "Select contact or quick chat",
             )
         }
     }
@@ -1046,8 +1052,27 @@ fun ChatsScreen(
         }
     }
 
-    // Quick Chat / Call Without Saving Number
+    // Select Contact / New Chat / New Group / Unsaved Number Sheet (WhatsApp 14-59-12-21 style)
     if (showQuickSheet) {
+        var sheetMode by remember { mutableStateOf("contacts") } // "contacts" | "unsaved" | "group"
+        var contactFilter by remember { mutableStateOf("") }
+        var groupNameDraft by remember { mutableStateOf("") }
+        var selectedGroupJids by remember { mutableStateOf<Set<String>>(emptySet()) }
+        var groupCreateErr by remember { mutableStateOf("") }
+        var creatingGroup by remember { mutableStateOf(false) }
+
+        val cleanPeople = remember(contacts, contactFilter) {
+            val q = contactFilter.trim().lowercase()
+            contacts.filter { c ->
+                !c.jid.endsWith("@g.us") &&
+                    !WaDisplayFormatter.isStatusBroadcast(c.jid) &&
+                    !WaDisplayFormatter.isNamelessRawLid(c.jid, c.fullName, c.pushName, c.phone) &&
+                    (q.isEmpty() ||
+                        WaDisplayFormatter.resolveDisplayName(c.fullName, c.jid, c.fullName, c.pushName, c.phone).lowercase().contains(q) ||
+                        c.phone.lowercase().contains(q))
+            }
+        }
+
         ModalBottomSheet(
             onDismissRequest = { showQuickSheet = false },
             containerColor = WaColors.Surface,
@@ -1057,68 +1082,218 @@ fun ChatsScreen(
                 modifier = Modifier
                     .fillMaxWidth()
                     .padding(horizontal = WaDimens.ScreenHorizontal)
-                    .padding(bottom = 28.dp),
-                verticalArrangement = Arrangement.spacedBy(14.dp),
+                    .padding(bottom = 24.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp),
             ) {
-                Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                    Text(
-                        text = "Quick chat or call",
-                        style = MaterialTheme.typography.titleLarge,
-                        color = WaColors.TextPrimary,
-                    )
-                    Text(
-                        text = "Message or call any WhatsApp number without saving a contact.",
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = WaColors.TextSecondary,
-                    )
-                }
+                when (sheetMode) {
+                    "unsaved" -> {
+                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween, modifier = Modifier.fillMaxWidth()) {
+                            Column {
+                                Text("Quick chat or call", style = MaterialTheme.typography.titleLarge, color = WaColors.TextPrimary)
+                                Text("Message or dial without saving contact", style = MaterialTheme.typography.labelMedium, color = WaColors.TextSecondary)
+                            }
+                            TextButton(onClick = { sheetMode = "contacts" }) {
+                                Text("Back", color = WaColors.Primary)
+                            }
+                        }
 
-                WaLabeledInput(
-                    value = quickTarget,
-                    onValueChange = { quickTarget = it },
-                    label = "Phone number (with country code)",
-                    placeholder = "919876543210",
-                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Phone),
-                )
+                        WaLabeledInput(
+                            value = quickTarget,
+                            onValueChange = { quickTarget = it },
+                            label = "Phone number (with country code)",
+                            placeholder = "919876543210",
+                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Phone),
+                        )
 
-                val resolvedJid = WaDisplayFormatter.phoneToChatJid(quickTarget)
-                WaPrimaryButton(
-                    text = "Open Chat",
-                    icon = Icons.Rounded.AddComment,
-                    enabled = resolvedJid.isNotBlank(),
-                    modifier = Modifier.fillMaxWidth(),
-                    onClick = {
-                        showQuickSheet = false
-                        onOpenQuickChat(resolvedJid)
-                        quickTarget = ""
-                    },
-                )
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(WaDimens.CompactGap),
-                ) {
-                    WaSecondaryButton(
-                        text = "Voice Call",
-                        icon = Icons.Rounded.Call,
-                        enabled = resolvedJid.isNotBlank(),
-                        modifier = Modifier.weight(1f),
-                        onClick = {
-                            showQuickSheet = false
-                            onQuickDialCall(resolvedJid, false)
-                            quickTarget = ""
-                        },
-                    )
-                    WaSecondaryButton(
-                        text = "Video Call",
-                        icon = Icons.Rounded.Videocam,
-                        enabled = resolvedJid.isNotBlank(),
-                        modifier = Modifier.weight(1f),
-                        onClick = {
-                            showQuickSheet = false
-                            onQuickDialCall(resolvedJid, true)
-                            quickTarget = ""
-                        },
-                    )
+                        val resolvedJid = WaDisplayFormatter.phoneToChatJid(quickTarget)
+                        WaPrimaryButton(
+                            text = "Open Chat",
+                            icon = Icons.Rounded.AddComment,
+                            enabled = resolvedJid.isNotBlank(),
+                            modifier = Modifier.fillMaxWidth(),
+                            onClick = {
+                                showQuickSheet = false
+                                onOpenQuickChat(resolvedJid)
+                                quickTarget = ""
+                            },
+                        )
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(WaDimens.CompactGap),
+                        ) {
+                            WaSecondaryButton(
+                                text = "Voice Call",
+                                icon = Icons.Rounded.Call,
+                                enabled = resolvedJid.isNotBlank(),
+                                modifier = Modifier.weight(1f),
+                                onClick = {
+                                    showQuickSheet = false
+                                    onQuickDialCall(resolvedJid, false)
+                                    quickTarget = ""
+                                },
+                            )
+                            WaSecondaryButton(
+                                text = "Video Call",
+                                icon = Icons.Rounded.Videocam,
+                                enabled = resolvedJid.isNotBlank(),
+                                modifier = Modifier.weight(1f),
+                                onClick = {
+                                    showQuickSheet = false
+                                    onQuickDialCall(resolvedJid, true)
+                                    quickTarget = ""
+                                },
+                            )
+                        }
+                    }
+
+                    "group" -> {
+                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween, modifier = Modifier.fillMaxWidth()) {
+                            Column {
+                                Text("New group", style = MaterialTheme.typography.titleLarge, color = WaColors.TextPrimary)
+                                Text("${selectedGroupJids.size} selected", style = MaterialTheme.typography.labelMedium, color = WaColors.Primary)
+                            }
+                            TextButton(onClick = { sheetMode = "contacts" }) {
+                                Text("Back", color = WaColors.Primary)
+                            }
+                        }
+                        WaLabeledInput(
+                            value = groupNameDraft,
+                            onValueChange = { groupNameDraft = it; groupCreateErr = "" },
+                            label = "Group subject",
+                            placeholder = "Weekend plans",
+                        )
+                        if (groupCreateErr.isNotBlank()) {
+                            Text(groupCreateErr, style = MaterialTheme.typography.labelMedium, color = WaColors.Danger)
+                        }
+                        LazyColumn(modifier = Modifier.heightIn(min = 140.dp, max = 260.dp)) {
+                            items(cleanPeople, key = { "grp_cand_${it.jid}" }) { ct ->
+                                val title = WaDisplayFormatter.resolveDisplayName(ct.fullName, ct.jid, ct.fullName, ct.pushName, ct.phone)
+                                val checked = ct.jid in selectedGroupJids
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .heightIn(min = 52.dp)
+                                        .clip(RoundedCornerShape(WaShapes.InputRadius))
+                                        .clickable {
+                                            selectedGroupJids = if (checked) selectedGroupJids - ct.jid else selectedGroupJids + ct.jid
+                                        }
+                                        .padding(horizontal = 6.dp, vertical = 4.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                                ) {
+                                    WaAvatar(name = title, avatarPath = ct.avatarPath, size = 38.dp)
+                                    Text(title, style = MaterialTheme.typography.bodyLarge, color = WaColors.TextPrimary, modifier = Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                    if (checked) {
+                                        Icon(Icons.Rounded.CheckCircle, contentDescription = "Selected", tint = WaColors.Primary)
+                                    }
+                                }
+                            }
+                        }
+                        WaPrimaryButton(
+                            text = if (creatingGroup) "Creating..." else "Create group (${selectedGroupJids.size})",
+                            loading = creatingGroup,
+                            enabled = !creatingGroup && groupNameDraft.isNotBlank() && selectedGroupJids.isNotEmpty(),
+                            modifier = Modifier.fillMaxWidth(),
+                            onClick = {
+                                creatingGroup = true
+                                scope.launch {
+                                    onCreateGroup(groupNameDraft.trim(), selectedGroupJids.toList())
+                                        .onSuccess { newGroupJid ->
+                                            creatingGroup = false
+                                            showQuickSheet = false
+                                            if (newGroupJid.isNotBlank()) onOpenChat(newGroupJid)
+                                        }
+                                        .onFailure { err ->
+                                            creatingGroup = false
+                                            groupCreateErr = err.message ?: "Failed to create group"
+                                        }
+                                }
+                            },
+                        )
+                    }
+
+                    else -> {
+                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween, modifier = Modifier.fillMaxWidth()) {
+                            Column {
+                                Text("Select contact", style = MaterialTheme.typography.titleLarge, color = WaColors.TextPrimary)
+                                Text("${cleanPeople.size} contacts", style = MaterialTheme.typography.labelMedium, color = WaColors.TextSecondary)
+                            }
+                        }
+                        WaSearchBar(
+                            value = contactFilter,
+                            onValueChange = { contactFilter = it },
+                            placeholder = "Search name or number",
+                            height = 42.dp,
+                            shape = RoundedCornerShape(WaShapes.PillRadius),
+                        )
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .heightIn(min = 52.dp)
+                                .clip(RoundedCornerShape(WaShapes.InputRadius))
+                                .clickable { sheetMode = "group" }
+                                .padding(horizontal = 4.dp, vertical = 6.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(12.dp),
+                        ) {
+                            Surface(color = WaColors.Primary, shape = CircleShape, modifier = Modifier.size(40.dp)) {
+                                Box(contentAlignment = Alignment.Center) {
+                                    Icon(Icons.Rounded.GroupAdd, contentDescription = null, tint = WaColors.ButtonText, modifier = Modifier.size(20.dp))
+                                }
+                            }
+                            Text("New group", style = MaterialTheme.typography.titleMedium, color = WaColors.TextPrimary)
+                        }
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .heightIn(min = 52.dp)
+                                .clip(RoundedCornerShape(WaShapes.InputRadius))
+                                .clickable { sheetMode = "unsaved" }
+                                .padding(horizontal = 4.dp, vertical = 6.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(12.dp),
+                        ) {
+                            Surface(color = WaColors.Primary, shape = CircleShape, modifier = Modifier.size(40.dp)) {
+                                Box(contentAlignment = Alignment.Center) {
+                                    Icon(Icons.Rounded.Dialpad, contentDescription = null, tint = WaColors.ButtonText, modifier = Modifier.size(20.dp))
+                                }
+                            }
+                            Column {
+                                Text("Message or call unsaved number", style = MaterialTheme.typography.titleMedium, color = WaColors.TextPrimary)
+                                Text("Dial or chat any phone directly", style = MaterialTheme.typography.labelSmall, color = WaColors.TextSecondary)
+                            }
+                        }
+                        Text(
+                            text = "Contacts on WhatsApp",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = WaColors.TextSecondary,
+                        )
+                        LazyColumn(modifier = Modifier.heightIn(min = 160.dp, max = 300.dp)) {
+                            items(cleanPeople, key = { "nc_${it.jid}" }) { ct ->
+                                val title = WaDisplayFormatter.resolveDisplayName(ct.fullName, ct.jid, ct.fullName, ct.pushName, ct.phone)
+                                val sub = ct.about.ifBlank { WaDisplayFormatter.formatPhoneDisplay(ct.phone.ifBlank { ct.jid }) }
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .heightIn(min = 58.dp)
+                                        .clip(RoundedCornerShape(WaShapes.InputRadius))
+                                        .clickable {
+                                            showQuickSheet = false
+                                            onOpenChat(ct.jid)
+                                        }
+                                        .padding(horizontal = 4.dp, vertical = 6.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                                ) {
+                                    WaAvatar(name = title, avatarPath = ct.avatarPath, size = 42.dp)
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text(title, style = MaterialTheme.typography.titleSmall, color = WaColors.TextPrimary, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                        Text(sub, style = MaterialTheme.typography.labelMedium, color = WaColors.TextSecondary, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                    }
+                                }
+                            }
+                        }
+                    }
                 }
             }
         }

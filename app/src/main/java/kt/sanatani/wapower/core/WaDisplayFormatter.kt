@@ -8,6 +8,15 @@ object WaDisplayFormatter {
     fun isStatusBroadcast(jid: String?): Boolean =
         normalizeJid(jid).equals("status@broadcast", ignoreCase = true)
 
+    fun isNamelessRawLid(jid: String, fullName: String?, pushName: String?, phone: String?): Boolean {
+        val clean = normalizeJid(jid)
+        if (!clean.endsWith("@lid", ignoreCase = true)) return false
+        val hasRealFull = !fullName.isNullOrBlank() && !isRawJidLike(fullName, clean)
+        val hasRealPush = !pushName.isNullOrBlank() && !isRawJidLike(pushName, clean)
+        val hasPhone = !phone.isNullOrBlank() && phone.filter { it.isDigit() }.length >= 7
+        return !hasRealFull && !hasRealPush && !hasPhone
+    }
+
     fun phoneToChatJid(input: String): String {
         val trimmed = input.trim()
         if (trimmed.contains('@')) return normalizeJid(trimmed)

@@ -1974,12 +1974,40 @@ class WaRepository(
         }
     }
 
-    suspend fun fetchMyContactQrLink(revoke: Boolean = false): Result<String> = withContext(Dispatchers.IO) {
-        if (!NeonizeBridge.isConnected(sessionUuid)) {
-            return@withContext Result.failure(IllegalStateException("WhatsApp not connected"))
+    suspend fun fetchMyContactQrLink(revoke: Boolean = false, selfJidRaw: String = ""): Result<String> =
+        withContext(Dispatchers.IO) {
+            if (!NeonizeBridge.isConnected(sessionUuid)) {
+                return@withContext Result.failure(IllegalStateException("WhatsApp not connected"))
+            }
+            val serverRes = NeonizeBridge.getContactQrLink(sessionUuid, revoke)
+            if (serverRes.isSuccess) return@withContext serverRes
+            val digits = selfJidRaw.substringBefore('@').substringBefore(':').filter { it.isDigit() }
+            if (!revoke && digits.length >= 7) {
+                Result.success("https://wa.me/$digits")
+            } else {
+                serverRes
+            }
         }
-        NeonizeBridge.getContactQrLink(sessionUuid, revoke)
-    }
+
+    suspend fun createNewGroup(name: String, participantJids: List<String>): Result<String> =
+        withContext(Dispatchers.IO) {
+            val cleanName = name.trim()
+            val cleanMembers = participantJids.map { normalizeJid(it) }.filter { it.isNotBlank() }.distinct()
+            if (cleanName.isEmpty() || cleanMembers.isEmpty()) {
+                return@withContext Result.failure(IllegalArgumentException("Enter group name and select members"))
+            }
+            if (!NeonizeBridge.isConnected(sessionUuid)) {
+                return@withContext Result.failure(IllegalStateException("WhatsApp not connected"))
+            }
+            NeonizeBridge.createGroup(sessionUuid, cleanName, cleanMembers).map { grp ->
+                val gJid = NeonizeBridge.jidToString(grp.jid)
+                if (gJid.isNotBlank()) {
+                    db.contactDao().upsertContact(jidRaw = gJid, fullName = cleanName)
+                    db.chatDao().upsertChat(jidRaw = gJid, name = cleanName, isGroup = true)
+                }
+                gJid
+            }
+        }
 
     suspend fun refreshPrivacyAndBlocklist() = withContext(Dispatchers.IO) {
         if (!NeonizeBridge.isConnected(sessionUuid)) return@withContext

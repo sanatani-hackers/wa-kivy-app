@@ -24,10 +24,8 @@ import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.rememberPagerState
@@ -39,20 +37,22 @@ import androidx.compose.material.icons.automirrored.rounded.Send
 import androidx.compose.material.icons.automirrored.rounded.VolumeOff
 import androidx.compose.material.icons.automirrored.rounded.VolumeUp
 import androidx.compose.material.icons.rounded.Add
+import androidx.compose.material.icons.rounded.CameraAlt
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.Edit
-import androidx.compose.material.icons.rounded.Groups
 import androidx.compose.material.icons.rounded.NotificationsOff
-import androidx.compose.material.icons.rounded.PhotoLibrary
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Refresh
+import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Verified
 import androidx.compose.material.icons.rounded.Visibility
 import androidx.compose.material.icons.rounded.VisibilityOff
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FloatingActionButton
+import androidx.compose.material3.FloatingActionButtonDefaults
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -60,6 +60,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
+import androidx.compose.material3.SmallFloatingActionButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -80,7 +81,6 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -105,27 +105,19 @@ import kt.sanatani.wapower.db.MessageEntity
 import kt.sanatani.wapower.db.NewsletterEntity
 import kt.sanatani.wapower.db.NewsletterMessageEntity
 import kt.sanatani.wapower.db.normalizeJid
+import kt.sanatani.wapower.ui.components.WaAnimatedSection
 import kt.sanatani.wapower.ui.components.WaAvatar
 import kt.sanatani.wapower.ui.components.WaFilterChip
 import kt.sanatani.wapower.ui.components.WaLabeledInput
 import kt.sanatani.wapower.ui.components.WaMarkdown
 import kt.sanatani.wapower.ui.components.WaPrimaryButton
 import kt.sanatani.wapower.ui.components.WaProfileHeaderAction
-import kt.sanatani.wapower.ui.components.WaSecondaryButton
-import kt.sanatani.wapower.ui.components.WaSectionCard
-import kt.sanatani.wapower.ui.components.WaTabHeader
+import kt.sanatani.wapower.ui.components.WaSearchBar
 import kt.sanatani.wapower.ui.components.formatShortTime
 import kt.sanatani.wapower.ui.theme.WaColors
 import kt.sanatani.wapower.ui.theme.WaDimens
 import kt.sanatani.wapower.ui.theme.WaShapes
 import java.io.File
-
-private enum class UpdatesSectionFilter(val label: String) {
-    ALL("All"),
-    STATUS("Status"),
-    CHANNELS("Channels"),
-    COMMUNITIES("Communities"),
-}
 
 private val CHANNEL_QUICK_REACTIONS = listOf("❤️", "👍", "🔥", "😂", "🙏")
 
@@ -158,7 +150,8 @@ fun UpdatesScreen(
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
 
-    var sectionFilter by rememberSaveable { mutableStateOf(UpdatesSectionFilter.ALL) }
+    var searchOpen by rememberSaveable { mutableStateOf(false) }
+    var searchQuery by rememberSaveable { mutableStateOf("") }
     var statusNotice by remember { mutableStateOf<String?>(null) }
     var postingStatus by remember { mutableStateOf(false) }
 
@@ -177,7 +170,6 @@ fun UpdatesScreen(
         UpdatesAndProfileHelper.groupStatusesByPoster(statusMessages, selfJid)
     }
     val myPosterGroup = remember(posterGroups) { posterGroups.firstOrNull { it.isMine } }
-    val otherPosterGroups = remember(posterGroups) { posterGroups.filterNot { it.isMine } }
 
     fun resolvePosterName(posterJid: String, isMine: Boolean): String {
         if (isMine) return "My status"
@@ -191,6 +183,20 @@ fun UpdatesScreen(
         )
     }
 
+    val otherPosterGroups = remember(posterGroups, searchQuery, contactsByJid) {
+        val base = posterGroups.filterNot { it.isMine }
+        val q = searchQuery.trim().lowercase()
+        if (q.isEmpty()) base else base.filter { resolvePosterName(it.posterJid, false).lowercase().contains(q) }
+    }
+    val filteredChannels = remember(newsletters, searchQuery) {
+        val q = searchQuery.trim().lowercase()
+        if (q.isEmpty()) newsletters else newsletters.filter { it.name.lowercase().contains(q) }
+    }
+    val filteredCommunities = remember(communities, searchQuery) {
+        val q = searchQuery.trim().lowercase()
+        if (q.isEmpty()) communities else communities.filter { it.displayName.lowercase().contains(q) }
+    }
+
     val statusMediaPicker = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.PickVisualMedia()
     ) { uri ->
@@ -201,288 +207,404 @@ fun UpdatesScreen(
         }
     }
 
-    Column(
+    Box(
         modifier = Modifier
             .fillMaxSize()
             .background(WaColors.Background),
     ) {
-        WaTabHeader(
-            title = "Updates",
-            subtitle = "${posterGroups.sumOf { it.items.size }} status • ${newsletters.size} channels • ${communities.size} communities",
-            trailing = {
-                WaProfileHeaderAction(
-                    displayName = selfName,
-                    avatarPath = selfAvatar,
-                    onClick = onOpenProfileSettings,
-                )
-            },
-        )
-
-        LazyRow(
-            contentPadding = PaddingValues(horizontal = WaDimens.ScreenHorizontal, vertical = 10.dp),
-            horizontalArrangement = Arrangement.spacedBy(WaDimens.CompactGap),
-        ) {
-            items(UpdatesSectionFilter.entries, key = { it.name }) { item ->
-                WaFilterChip(
-                    label = item.label,
-                    selected = sectionFilter == item,
-                    onClick = { sectionFilter = item },
-                )
-            }
-        }
-
-        statusNotice?.let { note ->
+        Column(modifier = Modifier.fillMaxSize()) {
+            // Flat WhatsApp Updates Top Bar
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .background(WaColors.Surface)
-                    .padding(horizontal = WaDimens.ScreenHorizontal, vertical = 6.dp),
-                horizontalArrangement = Arrangement.SpaceBetween,
+                    .heightIn(min = WaDimens.HeaderHeight)
+                    .padding(start = WaDimens.ScreenHorizontal, end = 6.dp, top = 8.dp, bottom = 6.dp),
                 verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween,
             ) {
-                Text(note, style = MaterialTheme.typography.labelMedium, color = WaColors.PrimaryLight, modifier = Modifier.weight(1f))
-                TextButton(onClick = { statusNotice = null }) {
-                    Text("OK", color = WaColors.Primary)
+                Text(
+                    text = "Updates",
+                    style = MaterialTheme.typography.headlineMedium,
+                    color = WaColors.TextPrimary,
+                )
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    IconButton(
+                        onClick = {
+                            searchOpen = !searchOpen
+                            if (!searchOpen) searchQuery = ""
+                        },
+                        modifier = Modifier.size(44.dp),
+                    ) {
+                        Icon(
+                            imageVector = if (searchOpen) Icons.Rounded.Close else Icons.Rounded.Search,
+                            contentDescription = "Search updates",
+                            tint = WaColors.TextPrimary,
+                        )
+                    }
+                    IconButton(
+                        enabled = !syncingChannels,
+                        onClick = {
+                            syncingChannels = true
+                            scope.launch {
+                                val count = onSyncChannels()
+                                syncingChannels = false
+                                statusNotice = "Synced $count channel(s)"
+                            }
+                        },
+                        modifier = Modifier.size(44.dp),
+                    ) {
+                        if (syncingChannels) {
+                            CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp, color = WaColors.Primary)
+                        } else {
+                            Icon(Icons.Rounded.Refresh, contentDescription = "Sync channels", tint = WaColors.TextPrimary)
+                        }
+                    }
+                    WaProfileHeaderAction(
+                        displayName = selfName,
+                        avatarPath = selfAvatar,
+                        onClick = onOpenProfileSettings,
+                    )
+                }
+            }
+
+            WaAnimatedSection(visible = searchOpen) {
+                WaSearchBar(
+                    value = searchQuery,
+                    onValueChange = { searchQuery = it },
+                    placeholder = "Search status, channels, communities",
+                    height = 44.dp,
+                    shape = RoundedCornerShape(WaShapes.PillRadius),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = WaDimens.ScreenHorizontal, vertical = 6.dp),
+                )
+            }
+
+            statusNotice?.let { note ->
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .background(WaColors.Surface)
+                        .padding(horizontal = WaDimens.ScreenHorizontal, vertical = 6.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text(note, style = MaterialTheme.typography.labelMedium, color = WaColors.PrimaryLight, modifier = Modifier.weight(1f))
+                    TextButton(onClick = { statusNotice = null }) {
+                        Text("OK", color = WaColors.Primary)
+                    }
+                }
+            }
+
+            LazyColumn(
+                modifier = Modifier.fillMaxSize(),
+                contentPadding = PaddingValues(bottom = 140.dp),
+            ) {
+                // ---- Status Section Header ----
+                item(key = "hdr_status") {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = WaDimens.ScreenHorizontal, vertical = 10.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                    ) {
+                        Text("Status", style = MaterialTheme.typography.titleLarge, color = WaColors.TextPrimary)
+                        Surface(
+                            color = WaColors.Surface,
+                            shape = RoundedCornerShape(WaShapes.PillRadius),
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(5.dp),
+                            ) {
+                                Icon(Icons.Rounded.VisibilityOff, contentDescription = null, tint = WaColors.Primary, modifier = Modifier.size(14.dp))
+                                Text("Ghost Vault", style = MaterialTheme.typography.labelSmall, color = WaColors.PrimaryLight)
+                            }
+                        }
+                    }
+                }
+
+                // ---- Add Status / My Status Row ----
+                item(key = "my_status_row") {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(min = 68.dp)
+                            .clickable {
+                                if (myPosterGroup != null) {
+                                    viewingPosterGroup = myPosterGroup
+                                } else {
+                                    showTextStatusDialog = true
+                                }
+                            }
+                            .padding(horizontal = WaDimens.ScreenHorizontal, vertical = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(14.dp),
+                    ) {
+                        Box(contentAlignment = Alignment.BottomEnd) {
+                            val ringModifier = if (myPosterGroup != null) {
+                                Modifier
+                                    .size(56.dp)
+                                    .border(2.dp, Brush.linearGradient(listOf(WaColors.Primary, WaColors.PrimaryLight)), CircleShape)
+                                    .padding(3.dp)
+                            } else {
+                                Modifier.size(56.dp).padding(2.dp)
+                            }
+                            Box(modifier = ringModifier, contentAlignment = Alignment.Center) {
+                                WaAvatar(name = selfName.ifBlank { "Me" }, avatarPath = selfAvatar, size = 50.dp)
+                            }
+                            if (myPosterGroup == null) {
+                                Surface(
+                                    color = WaColors.Primary,
+                                    shape = CircleShape,
+                                    modifier = Modifier
+                                        .size(20.dp)
+                                        .border(2.dp, WaColors.Background, CircleShape),
+                                ) {
+                                    Box(contentAlignment = Alignment.Center) {
+                                        Icon(Icons.Rounded.Add, contentDescription = "Add status", tint = WaColors.ButtonText, modifier = Modifier.size(13.dp))
+                                    }
+                                }
+                            }
+                        }
+                        Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                            Text(
+                                text = if (myPosterGroup != null) "My status (${myPosterGroup.items.size})" else "Add status",
+                                style = MaterialTheme.typography.titleMedium,
+                                color = WaColors.TextPrimary,
+                            )
+                            Text(
+                                text = if (myPosterGroup != null) {
+                                    "Updated ${formatShortTime(myPosterGroup.latestTs)} • Tap to view"
+                                } else {
+                                    "Disappears after 24 hours"
+                                },
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = WaColors.TextSecondary,
+                            )
+                        }
+                    }
+                }
+
+                // ---- Contact Statuses List (Flat WhatsApp Rows) ----
+                if (otherPosterGroups.isNotEmpty()) {
+                    item(key = "hdr_viewed_status") {
+                        Text(
+                            text = "Recent & vaulted updates",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = WaColors.TextSecondary,
+                            modifier = Modifier.padding(
+                                start = WaDimens.ScreenHorizontal,
+                                end = WaDimens.ScreenHorizontal,
+                                top = 8.dp,
+                                bottom = 4.dp,
+                            ),
+                        )
+                    }
+                    items(otherPosterGroups, key = { "st_grp_${it.posterJid}" }) { grp ->
+                        val ct = contactsByJid[normalizeJid(grp.posterJid)]
+                        val name = resolvePosterName(grp.posterJid, false)
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .heightIn(min = 66.dp)
+                                .clickable { viewingPosterGroup = grp }
+                                .padding(horizontal = WaDimens.ScreenHorizontal, vertical = 8.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(14.dp),
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .size(56.dp)
+                                    .border(
+                                        width = 2.dp,
+                                        brush = Brush.linearGradient(listOf(WaColors.Primary, WaColors.PrimaryLight)),
+                                        shape = CircleShape,
+                                    )
+                                    .padding(3.dp),
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                WaAvatar(name = name, avatarPath = ct?.avatarPath.orEmpty(), size = 48.dp)
+                            }
+                            Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                Text(
+                                    text = name,
+                                    style = MaterialTheme.typography.titleMedium,
+                                    color = WaColors.TextPrimary,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                                Text(
+                                    text = "${formatShortTime(grp.latestTs)} • ${grp.items.size} update${if (grp.items.size == 1) "" else "s"}",
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = WaColors.TextSecondary,
+                                )
+                            }
+                        }
+                    }
+                }
+
+                // ---- Channels Section (Flat) ----
+                item(key = "div_channels") {
+                    HorizontalDivider(color = WaColors.Divider, modifier = Modifier.padding(vertical = 8.dp))
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = WaDimens.ScreenHorizontal, vertical = 6.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                    ) {
+                        Text("Channels", style = MaterialTheme.typography.titleLarge, color = WaColors.TextPrimary)
+                        TextButton(onClick = { showChannelActionSheet = true }) {
+                            Icon(Icons.Rounded.Add, contentDescription = null, tint = WaColors.Primary, modifier = Modifier.size(18.dp))
+                            Spacer(Modifier.size(4.dp))
+                            Text("Explore / Follow", color = WaColors.Primary)
+                        }
+                    }
+                }
+
+                if (filteredChannels.isEmpty()) {
+                    item(key = "empty_channels") {
+                        Text(
+                            text = "Stay updated on topics that matter to you. Tap 'Explore / Follow' to join or create a Channel.",
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = WaColors.TextSecondary,
+                            modifier = Modifier.padding(horizontal = WaDimens.ScreenHorizontal, vertical = 6.dp),
+                        )
+                    }
+                } else {
+                    items(filteredChannels, key = { "ch_${it.jid}" }) { ch ->
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .heightIn(min = 66.dp)
+                                .clickable { activeChannel = ch }
+                                .padding(horizontal = WaDimens.ScreenHorizontal, vertical = 8.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(14.dp),
+                        ) {
+                            WaAvatar(name = ch.name, avatarPath = ch.avatarPath, size = 50.dp)
+                            Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(5.dp),
+                                ) {
+                                    Text(
+                                        text = ch.name,
+                                        style = MaterialTheme.typography.titleMedium,
+                                        color = WaColors.TextPrimary,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                        modifier = Modifier.weight(1f, fill = false),
+                                    )
+                                    if (ch.verification.equals("VERIFIED", ignoreCase = true)) {
+                                        Icon(Icons.Rounded.Verified, contentDescription = "Verified", tint = WaColors.Primary, modifier = Modifier.size(16.dp))
+                                    }
+                                }
+                                Text(
+                                    text = "${UpdatesAndProfileHelper.formatSubscriberCount(ch.subscriberCount)} followers${if (ch.role != "SUBSCRIBER") " • ${ch.role.lowercase()}" else ""}",
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = WaColors.TextSecondary,
+                                    maxLines = 1,
+                                )
+                            }
+                            if (ch.muted) {
+                                Icon(Icons.AutoMirrored.Rounded.VolumeOff, contentDescription = "Muted", tint = WaColors.TextMuted, modifier = Modifier.size(18.dp))
+                            }
+                        }
+                    }
+                }
+
+                // ---- Communities Section (Flat) ----
+                item(key = "div_communities") {
+                    HorizontalDivider(color = WaColors.Divider, modifier = Modifier.padding(vertical = 8.dp))
+                    Text(
+                        text = "Communities",
+                        style = MaterialTheme.typography.titleLarge,
+                        color = WaColors.TextPrimary,
+                        modifier = Modifier.padding(horizontal = WaDimens.ScreenHorizontal, vertical = 6.dp),
+                    )
+                }
+
+                if (filteredCommunities.isEmpty()) {
+                    item(key = "empty_communities") {
+                        Text(
+                            text = "Communities bring members together in topic-based groups. Linked communities appear here automatically.",
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = WaColors.TextSecondary,
+                            modifier = Modifier.padding(horizontal = WaDimens.ScreenHorizontal, vertical = 6.dp),
+                        )
+                    }
+                } else {
+                    items(filteredCommunities, key = { "comm_${it.chat.jid}" }) { comm ->
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .heightIn(min = 66.dp)
+                                .clickable { activeCommunity = comm }
+                                .padding(horizontal = WaDimens.ScreenHorizontal, vertical = 8.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(14.dp),
+                        ) {
+                            WaAvatar(name = comm.displayName, avatarPath = comm.resolvedAvatar, size = 50.dp)
+                            Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                Text(
+                                    text = comm.displayName,
+                                    style = MaterialTheme.typography.titleMedium,
+                                    color = WaColors.TextPrimary,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                                Text(
+                                    text = "Tap to view announcement & linked groups",
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = WaColors.TextSecondary,
+                                    maxLines = 1,
+                                )
+                            }
+                        }
+                    }
                 }
             }
         }
 
-        LazyColumn(
-            modifier = Modifier.fillMaxSize(),
-            contentPadding = PaddingValues(
-                start = WaDimens.ScreenHorizontal,
-                end = WaDimens.ScreenHorizontal,
-                top = 6.dp,
-                bottom = 24.dp,
-            ),
-            verticalArrangement = Arrangement.spacedBy(WaDimens.SectionGap),
+        // Authentic WhatsApp Dual Squircle FABs (Text pencil above Camera+)
+        Column(
+            modifier = Modifier
+                .align(Alignment.BottomEnd)
+                .padding(16.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
-            // 1. Status Rings + Upload + Passive Vault
-            if (sectionFilter == UpdatesSectionFilter.ALL || sectionFilter == UpdatesSectionFilter.STATUS) {
-                item(key = "updates_status") {
-                    WaSectionCard(title = "Status & Auto-Vault") {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(6.dp),
-                        ) {
-                            Icon(
-                                imageVector = Icons.Rounded.VisibilityOff,
-                                contentDescription = null,
-                                tint = WaColors.Primary,
-                                modifier = Modifier.size(15.dp),
-                            )
-                            Text(
-                                text = "Ghost view active — seen receipts never sent",
-                                style = MaterialTheme.typography.labelMedium,
-                                color = WaColors.PrimaryLight,
-                            )
-                        }
-
-                        LazyRow(
-                            horizontalArrangement = Arrangement.spacedBy(14.dp),
-                            contentPadding = PaddingValues(vertical = 4.dp),
-                        ) {
-                            item(key = "ring_mine") {
-                                StatusRingItem(
-                                    label = if (myPosterGroup != null) "My status (${myPosterGroup.items.size})" else "My status",
-                                    avatarPath = selfAvatar,
-                                    displayName = selfName.ifBlank { "Me" },
-                                    hasRing = myPosterGroup != null,
-                                    showAddBadge = myPosterGroup == null,
-                                    onClick = {
-                                        if (myPosterGroup != null) {
-                                            viewingPosterGroup = myPosterGroup
-                                        } else {
-                                            showTextStatusDialog = true
-                                        }
-                                    },
-                                )
-                            }
-
-                            items(otherPosterGroups, key = { "ring_${it.posterJid}" }) { grp ->
-                                val ct = contactsByJid[normalizeJid(grp.posterJid)]
-                                val name = resolvePosterName(grp.posterJid, false)
-                                StatusRingItem(
-                                    label = name,
-                                    avatarPath = ct?.avatarPath.orEmpty(),
-                                    displayName = name,
-                                    hasRing = true,
-                                    showAddBadge = false,
-                                    onClick = { viewingPosterGroup = grp },
-                                )
-                            }
-                        }
-
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(WaDimens.RowGap),
-                        ) {
-                            WaSecondaryButton(
-                                text = "Text status",
-                                icon = Icons.Rounded.Edit,
-                                enabled = !postingStatus,
-                                modifier = Modifier.weight(1f),
-                                onClick = { showTextStatusDialog = true },
-                            )
-                            WaPrimaryButton(
-                                text = "Photo / Video",
-                                icon = Icons.Rounded.PhotoLibrary,
-                                enabled = !postingStatus,
-                                loading = postingStatus,
-                                modifier = Modifier.weight(1f),
-                                onClick = {
-                                    statusMediaPicker.launch(
-                                        PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageAndVideo)
-                                    )
-                                },
-                            )
-                        }
-                    }
-                }
+            SmallFloatingActionButton(
+                onClick = { showTextStatusDialog = true },
+                containerColor = WaColors.SurfaceElevated,
+                contentColor = WaColors.TextPrimary,
+                shape = RoundedCornerShape(12.dp),
+                elevation = FloatingActionButtonDefaults.elevation(defaultElevation = 2.dp),
+            ) {
+                Icon(Icons.Rounded.Edit, contentDescription = "Text status", modifier = Modifier.size(20.dp))
             }
 
-            // 2. Channels (Newsletters)
-            if (sectionFilter == UpdatesSectionFilter.ALL || sectionFilter == UpdatesSectionFilter.CHANNELS) {
-                item(key = "updates_channels") {
-                    WaSectionCard(title = "Channels") {
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(WaDimens.RowGap),
-                        ) {
-                            WaSecondaryButton(
-                                text = "Follow / Create",
-                                icon = Icons.Rounded.Add,
-                                modifier = Modifier.weight(1f),
-                                onClick = { showChannelActionSheet = true },
-                            )
-                            WaSecondaryButton(
-                                text = if (syncingChannels) "Syncing..." else "Sync",
-                                icon = Icons.Rounded.Refresh,
-                                loading = syncingChannels,
-                                enabled = !syncingChannels,
-                                iconTint = WaColors.TextSecondary,
-                                onClick = {
-                                    syncingChannels = true
-                                    scope.launch {
-                                        val count = onSyncChannels()
-                                        syncingChannels = false
-                                        statusNotice = "Synced $count channel(s)"
-                                    }
-                                },
-                            )
-                        }
-
-                        if (newsletters.isEmpty()) {
-                            Text(
-                                text = "No channels followed yet. Paste a WhatsApp Channel link or create your own.",
-                                style = MaterialTheme.typography.bodyMedium,
-                                color = WaColors.TextMuted,
-                            )
-                        } else {
-                            newsletters.forEachIndexed { idx, ch ->
-                                Row(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .heightIn(min = 60.dp)
-                                        .clip(RoundedCornerShape(WaShapes.InputRadius))
-                                        .clickable { activeChannel = ch }
-                                        .padding(vertical = 6.dp),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(12.dp),
-                                ) {
-                                    WaAvatar(name = ch.name, avatarPath = ch.avatarPath, size = 46.dp)
-                                    Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                                        Row(
-                                            verticalAlignment = Alignment.CenterVertically,
-                                            horizontalArrangement = Arrangement.spacedBy(5.dp),
-                                        ) {
-                                            Text(
-                                                text = ch.name,
-                                                style = MaterialTheme.typography.titleMedium,
-                                                color = WaColors.TextPrimary,
-                                                maxLines = 1,
-                                                overflow = TextOverflow.Ellipsis,
-                                                modifier = Modifier.weight(1f, fill = false),
-                                            )
-                                            if (ch.verification.equals("VERIFIED", ignoreCase = true)) {
-                                                Icon(
-                                                    imageVector = Icons.Rounded.Verified,
-                                                    contentDescription = "Verified",
-                                                    tint = WaColors.Primary,
-                                                    modifier = Modifier.size(16.dp),
-                                                )
-                                            }
-                                        }
-                                        Text(
-                                            text = "${UpdatesAndProfileHelper.formatSubscriberCount(ch.subscriberCount)} followers${if (ch.role != "SUBSCRIBER") " • ${ch.role.lowercase()}" else ""}",
-                                            style = MaterialTheme.typography.labelMedium,
-                                            color = WaColors.TextSecondary,
-                                            maxLines = 1,
-                                        )
-                                    }
-                                    if (ch.muted) {
-                                        Icon(
-                                            imageVector = Icons.AutoMirrored.Rounded.VolumeOff,
-                                            contentDescription = "Muted",
-                                            tint = WaColors.TextMuted,
-                                            modifier = Modifier.size(18.dp),
-                                        )
-                                    }
-                                }
-                                if (idx < newsletters.lastIndex) {
-                                    HorizontalDivider(color = WaColors.Divider, modifier = Modifier.padding(start = 58.dp))
-                                }
-                            }
-                        }
+            FloatingActionButton(
+                onClick = {
+                    if (!postingStatus) {
+                        statusMediaPicker.launch(
+                            PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageAndVideo)
+                        )
                     }
-                }
-            }
-
-            // 3. Communities
-            if (sectionFilter == UpdatesSectionFilter.ALL || sectionFilter == UpdatesSectionFilter.COMMUNITIES) {
-                item(key = "updates_communities") {
-                    WaSectionCard(title = "Communities", icon = Icons.Rounded.Groups) {
-                        if (communities.isEmpty()) {
-                            Text(
-                                text = "No communities synced yet. Linked communities appear here automatically after group sync.",
-                                style = MaterialTheme.typography.bodyMedium,
-                                color = WaColors.TextMuted,
-                            )
-                        } else {
-                            communities.forEachIndexed { idx, comm ->
-                                Row(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .heightIn(min = 60.dp)
-                                        .clip(RoundedCornerShape(WaShapes.InputRadius))
-                                        .clickable { activeCommunity = comm }
-                                        .padding(vertical = 6.dp),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(12.dp),
-                                ) {
-                                    WaAvatar(name = comm.displayName, avatarPath = comm.resolvedAvatar, size = 46.dp)
-                                    Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                                        Text(
-                                            text = comm.displayName,
-                                            style = MaterialTheme.typography.titleMedium,
-                                            color = WaColors.TextPrimary,
-                                            maxLines = 1,
-                                            overflow = TextOverflow.Ellipsis,
-                                        )
-                                        Text(
-                                            text = "Tap to view announcement & linked groups",
-                                            style = MaterialTheme.typography.labelMedium,
-                                            color = WaColors.TextSecondary,
-                                            maxLines = 1,
-                                        )
-                                    }
-                                }
-                                if (idx < communities.lastIndex) {
-                                    HorizontalDivider(color = WaColors.Divider, modifier = Modifier.padding(start = 58.dp))
-                                }
-                            }
-                        }
-                    }
+                },
+                containerColor = WaColors.Primary,
+                contentColor = WaColors.ButtonText,
+                shape = RoundedCornerShape(16.dp),
+                elevation = FloatingActionButtonDefaults.elevation(defaultElevation = 3.dp),
+            ) {
+                if (postingStatus) {
+                    CircularProgressIndicator(modifier = Modifier.size(22.dp), strokeWidth = 2.dp, color = WaColors.ButtonText)
+                } else {
+                    Icon(Icons.Rounded.CameraAlt, contentDescription = "Photo or video status")
                 }
             }
         }
@@ -701,67 +823,6 @@ fun UpdatesScreen(
 }
 
 @Composable
-private fun StatusRingItem(
-    label: String,
-    avatarPath: String,
-    displayName: String,
-    hasRing: Boolean,
-    showAddBadge: Boolean,
-    onClick: () -> Unit,
-) {
-    Column(
-        modifier = Modifier
-            .width(70.dp)
-            .clip(RoundedCornerShape(12.dp))
-            .clickable(onClick = onClick)
-            .padding(vertical = 4.dp),
-        horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.spacedBy(6.dp),
-    ) {
-        Box(contentAlignment = Alignment.BottomEnd) {
-            val ringModifier = if (hasRing) {
-                Modifier
-                    .size(62.dp)
-                    .border(
-                        width = 2.dp,
-                        brush = Brush.linearGradient(listOf(WaColors.Primary, WaColors.PrimaryLight)),
-                        shape = CircleShape,
-                    )
-                    .padding(3.dp)
-            } else {
-                Modifier
-                    .size(62.dp)
-                    .padding(3.dp)
-            }
-            Box(modifier = ringModifier, contentAlignment = Alignment.Center) {
-                WaAvatar(name = displayName, avatarPath = avatarPath, size = 54.dp)
-            }
-            if (showAddBadge) {
-                Surface(
-                    color = WaColors.Primary,
-                    shape = CircleShape,
-                    modifier = Modifier
-                        .size(20.dp)
-                        .border(2.dp, WaColors.Background, CircleShape),
-                ) {
-                    Box(contentAlignment = Alignment.Center) {
-                        Icon(Icons.Rounded.Add, contentDescription = "Add status", tint = WaColors.ButtonText, modifier = Modifier.size(13.dp))
-                    }
-                }
-            }
-        }
-        Text(
-            text = label,
-            style = MaterialTheme.typography.labelSmall,
-            color = WaColors.TextPrimary,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
-            textAlign = TextAlign.Center,
-        )
-    }
-}
-
-@Composable
 private fun CreateTextStatusDialog(
     busy: Boolean,
     onDismiss: () -> Unit,
@@ -948,7 +1009,6 @@ private fun FullscreenStatusViewerDialog(
                 }
             }
 
-            // Top progress & identity bar
             Column(
                 modifier = Modifier
                     .align(Alignment.TopCenter)
@@ -1010,7 +1070,6 @@ private fun FullscreenStatusViewerDialog(
                 }
             }
 
-            // Bottom caption
             if (currentStatus != null && currentStatus.msgType != "text" && currentStatus.body.isNotBlank()) {
                 Box(
                     modifier = Modifier

@@ -1,6 +1,7 @@
 package kt.sanatani.wapower.ui.screens
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -10,22 +11,27 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Call
 import androidx.compose.material.icons.rounded.ChatBubbleOutline
+import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.PersonSearch
-import androidx.compose.material.icons.rounded.Sync
+import androidx.compose.material.icons.rounded.Refresh
+import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Videocam
-import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -36,10 +42,12 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.launch
+import kt.sanatani.wapower.core.WaDisplayFormatter
 import kt.sanatani.wapower.core.WhatsAppCheckResult
 import kt.sanatani.wapower.db.ContactEntity
 import kt.sanatani.wapower.ui.components.WaAnimatedSection
@@ -48,11 +56,10 @@ import kt.sanatani.wapower.ui.components.WaFilterChip
 import kt.sanatani.wapower.ui.components.WaPrimaryButton
 import kt.sanatani.wapower.ui.components.WaProfileHeaderAction
 import kt.sanatani.wapower.ui.components.WaSearchBar
-import kt.sanatani.wapower.ui.components.WaSecondaryButton
 import kt.sanatani.wapower.ui.components.WaSectionCard
-import kt.sanatani.wapower.ui.components.WaTabHeader
 import kt.sanatani.wapower.ui.theme.WaColors
 import kt.sanatani.wapower.ui.theme.WaDimens
+import kt.sanatani.wapower.ui.theme.WaShapes
 
 private enum class ContactFilter(val label: String) {
     ALL("All"),
@@ -73,27 +80,35 @@ fun ContactsScreen(
 ) {
     val scope = rememberCoroutineScope()
     var filter by rememberSaveable { mutableStateOf(ContactFilter.ALL) }
+    var searchOpen by rememberSaveable { mutableStateOf(false) }
     var query by rememberSaveable { mutableStateOf("") }
     var showChecker by rememberSaveable { mutableStateOf(false) }
     var checkPhone by rememberSaveable { mutableStateOf("") }
     var checking by remember { mutableStateOf(false) }
     var checkResult by remember { mutableStateOf<WhatsAppCheckResult?>(null) }
 
-    val filtered = remember(contacts, filter, query) {
+    val cleanContacts = remember(contacts) {
+        contacts.filterNot { c ->
+            WaDisplayFormatter.isStatusBroadcast(c.jid) ||
+                WaDisplayFormatter.isNamelessRawLid(c.jid, c.fullName, c.pushName, c.phone)
+        }
+    }
+
+    val filtered = remember(cleanContacts, filter, query) {
         val base = when (filter) {
-            ContactFilter.ALL -> contacts
-            ContactFilter.PEOPLE -> contacts.filter { !it.jid.endsWith("@g.us") }
-            ContactFilter.GROUPS -> contacts.filter { it.jid.endsWith("@g.us") }
+            ContactFilter.ALL -> cleanContacts
+            ContactFilter.PEOPLE -> cleanContacts.filter { !it.jid.endsWith("@g.us") }
+            ContactFilter.GROUPS -> cleanContacts.filter { it.jid.endsWith("@g.us") }
         }
         val q = query.trim().lowercase()
         if (q.isEmpty()) {
             base
         } else {
-            base.filter {
-                it.fullName.lowercase().contains(q) ||
-                    it.pushName.lowercase().contains(q) ||
-                    it.phone.lowercase().contains(q) ||
-                    it.jid.lowercase().contains(q)
+            base.filter { c ->
+                val resolved = WaDisplayFormatter.resolveDisplayName(c.fullName, c.jid, c.fullName, c.pushName, c.phone)
+                resolved.lowercase().contains(q) ||
+                    c.phone.lowercase().contains(q) ||
+                    c.jid.lowercase().contains(q)
             }
         }
     }
@@ -103,38 +118,111 @@ fun ContactsScreen(
             .fillMaxSize()
             .background(WaColors.Background),
     ) {
-        WaTabHeader(
-            title = "Contacts",
-            subtitle = "${contacts.size} synced",
+        // Clean WhatsApp Contacts Top Bar
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .heightIn(min = WaDimens.HeaderHeight)
+                .padding(start = WaDimens.ScreenHorizontal, end = 6.dp, top = 8.dp, bottom = 6.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween,
         ) {
-            WaSecondaryButton(
-                text = "Lookup",
-                onClick = { showChecker = !showChecker },
-                icon = Icons.Rounded.PersonSearch,
-                compact = true,
-            )
-            WaSecondaryButton(
-                text = "Resync",
-                onClick = onResync,
-                icon = Icons.Rounded.Sync,
-                iconTint = WaColors.TextSecondary,
-                compact = true,
-            )
-            WaProfileHeaderAction(
-                displayName = selfName,
-                avatarPath = selfAvatar,
-                onClick = onOpenProfileSettings,
+            Column(
+                modifier = Modifier.weight(1f),
+                verticalArrangement = Arrangement.spacedBy(2.dp),
+            ) {
+                Text(
+                    text = "Contacts",
+                    style = MaterialTheme.typography.headlineMedium,
+                    color = WaColors.TextPrimary,
+                )
+                Text(
+                    text = "${cleanContacts.size} contacts",
+                    style = MaterialTheme.typography.labelMedium,
+                    color = WaColors.TextSecondary,
+                )
+            }
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                IconButton(
+                    onClick = {
+                        searchOpen = !searchOpen
+                        if (!searchOpen) query = ""
+                    },
+                    modifier = Modifier.size(44.dp),
+                ) {
+                    Icon(
+                        imageVector = if (searchOpen) Icons.Rounded.Close else Icons.Rounded.Search,
+                        contentDescription = "Search contacts",
+                        tint = WaColors.TextPrimary,
+                    )
+                }
+                IconButton(onClick = onResync, modifier = Modifier.size(44.dp)) {
+                    Icon(Icons.Rounded.Refresh, contentDescription = "Resync contacts", tint = WaColors.TextPrimary)
+                }
+                WaProfileHeaderAction(
+                    displayName = selfName,
+                    avatarPath = selfAvatar,
+                    onClick = onOpenProfileSettings,
+                )
+            }
+        }
+
+        WaAnimatedSection(visible = searchOpen) {
+            WaSearchBar(
+                value = query,
+                onValueChange = { query = it },
+                placeholder = "Search name or number",
+                height = 44.dp,
+                shape = RoundedCornerShape(WaShapes.PillRadius),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = WaDimens.ScreenHorizontal, vertical = 4.dp),
             )
         }
 
-        Spacer(Modifier.height(10.dp))
+        LazyRow(
+            contentPadding = PaddingValues(horizontal = WaDimens.ScreenHorizontal, vertical = 8.dp),
+            horizontalArrangement = Arrangement.spacedBy(WaDimens.CompactGap),
+        ) {
+            items(ContactFilter.entries, key = { it.name }) { item ->
+                WaFilterChip(
+                    label = item.label,
+                    selected = filter == item,
+                    onClick = { filter = item },
+                )
+            }
+        }
+
+        // Clean WhatsApp quick action row: Verify / New WhatsApp number
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .heightIn(min = 60.dp)
+                .clickable { showChecker = !showChecker }
+                .padding(horizontal = WaDimens.ScreenHorizontal, vertical = 8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(14.dp),
+        ) {
+            Surface(
+                color = WaColors.Primary,
+                shape = CircleShape,
+                modifier = Modifier.size(44.dp),
+            ) {
+                Box(contentAlignment = Alignment.Center) {
+                    Icon(Icons.Rounded.PersonSearch, contentDescription = null, tint = WaColors.ButtonText, modifier = Modifier.size(21.dp))
+                }
+            }
+            Column(modifier = Modifier.weight(1f)) {
+                Text("Check or message new number", style = MaterialTheme.typography.titleMedium, color = WaColors.TextPrimary)
+                Text("Verify WhatsApp registration without saving", style = MaterialTheme.typography.labelMedium, color = WaColors.TextSecondary)
+            }
+        }
 
         WaAnimatedSection(visible = showChecker) {
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = WaDimens.ScreenHorizontal)
-                    .padding(bottom = 10.dp),
+                    .padding(horizontal = WaDimens.ScreenHorizontal, vertical = 6.dp),
             ) {
                 WaSectionCard(title = "Verify WhatsApp number", icon = Icons.Rounded.PersonSearch) {
                     Row(
@@ -173,60 +261,37 @@ fun ContactsScreen(
                                 horizontalArrangement = Arrangement.SpaceBetween,
                             ) {
                                 Text(
-                                    text = "Registered: ${res.jid}",
-                                    style = MaterialTheme.typography.bodyMedium,
+                                    text = WaDisplayFormatter.formatPhoneDisplay(res.jid),
+                                    style = MaterialTheme.typography.bodyLarge,
                                     color = WaColors.Primary,
                                     modifier = Modifier.weight(1f),
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis,
                                 )
-                                Row(horizontalArrangement = Arrangement.spacedBy(0.dp)) {
+                                Row {
                                     IconButton(onClick = { onOpenChat(res.jid) }) {
-                                        Icon(Icons.Rounded.ChatBubbleOutline, contentDescription = "Chat", tint = WaColors.Primary, modifier = Modifier.size(18.dp))
+                                        Icon(Icons.Rounded.ChatBubbleOutline, contentDescription = "Chat", tint = WaColors.Primary)
                                     }
                                     IconButton(onClick = { onPlaceCall(res.jid, false) }) {
-                                        Icon(Icons.Rounded.Call, contentDescription = "Voice call", tint = WaColors.TextSecondary, modifier = Modifier.size(18.dp))
+                                        Icon(Icons.Rounded.Call, contentDescription = "Voice call", tint = WaColors.TextSecondary)
                                     }
                                     IconButton(onClick = { onPlaceCall(res.jid, true) }) {
-                                        Icon(Icons.Rounded.Videocam, contentDescription = "Video call", tint = WaColors.TextSecondary, modifier = Modifier.size(18.dp))
+                                        Icon(Icons.Rounded.Videocam, contentDescription = "Video call", tint = WaColors.TextSecondary)
                                     }
                                 }
                             }
                         } else {
-                            Text(
-                                text = "Number is not on WhatsApp",
-                                style = MaterialTheme.typography.bodyMedium,
-                                color = WaColors.TextSecondary,
-                            )
+                            Text("Number is not on WhatsApp", style = MaterialTheme.typography.bodyMedium, color = WaColors.TextSecondary)
                         }
                     }
                 }
             }
         }
 
-        WaSearchBar(
-            value = query,
-            onValueChange = { query = it },
-            placeholder = "Search",
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = WaDimens.ScreenHorizontal),
+        Text(
+            text = "Contacts on WhatsApp",
+            style = MaterialTheme.typography.labelMedium,
+            color = WaColors.TextSecondary,
+            modifier = Modifier.padding(horizontal = WaDimens.ScreenHorizontal, vertical = 6.dp),
         )
-
-        LazyRow(
-            contentPadding = PaddingValues(horizontal = WaDimens.ScreenHorizontal, vertical = 10.dp),
-            horizontalArrangement = Arrangement.spacedBy(WaDimens.CompactGap),
-        ) {
-            items(ContactFilter.entries, key = { it.name }) { item ->
-                WaFilterChip(
-                    label = item.label,
-                    selected = filter == item,
-                    onClick = { filter = item },
-                )
-            }
-        }
-
-        HorizontalDivider(color = WaColors.Divider)
 
         if (filtered.isEmpty()) {
             Box(
@@ -236,87 +301,82 @@ fun ContactsScreen(
                 contentAlignment = Alignment.Center,
             ) {
                 Text(
-                    text = if (query.isNotBlank()) "No matching contacts" else "Tap Resync to load contacts",
+                    text = if (query.isNotBlank()) "No matching contacts" else "Tap refresh icon to sync contacts",
                     style = MaterialTheme.typography.bodyLarge,
                     color = WaColors.TextMuted,
                 )
             }
         } else {
-            LazyColumn(modifier = Modifier.fillMaxSize()) {
+            LazyColumn(
+                modifier = Modifier.fillMaxSize(),
+                contentPadding = PaddingValues(bottom = 16.dp),
+            ) {
                 items(
                     items = filtered,
                     key = { it.jid },
                 ) { contact ->
-                    val title = contact.fullName.ifBlank { contact.pushName.ifBlank { contact.jid } }
+                    val title = WaDisplayFormatter.resolveDisplayName(
+                        rawName = contact.fullName,
+                        jid = contact.jid,
+                        contactFullName = contact.fullName,
+                        contactPushName = contact.pushName,
+                        contactPhone = contact.phone,
+                    )
+                    val subtitle = contact.about.ifBlank {
+                        if (contact.jid.endsWith("@g.us")) {
+                            "Group"
+                        } else {
+                            WaDisplayFormatter.formatPhoneDisplay(contact.phone.ifBlank { contact.jid })
+                        }
+                    }
                     val isGroup = contact.jid.endsWith("@g.us")
-                    Column {
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(horizontal = WaDimens.ScreenHorizontal, vertical = WaDimens.ListRowVerticalPadding),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(min = 66.dp)
+                            .clickable { onOpenChat(contact.jid) }
+                            .padding(horizontal = WaDimens.ScreenHorizontal, vertical = 10.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(14.dp),
+                    ) {
+                        WaAvatar(
+                            name = title,
+                            avatarPath = contact.avatarPath,
+                            isOnline = contact.isOnline,
+                            size = 46.dp,
+                        )
+                        Column(
+                            modifier = Modifier.weight(1f),
+                            verticalArrangement = Arrangement.spacedBy(2.dp),
                         ) {
-                            WaAvatar(
-                                name = title,
-                                avatarPath = contact.avatarPath,
-                                isOnline = contact.isOnline,
-                                size = WaDimens.ListAvatarSize,
+                            Text(
+                                text = title,
+                                style = MaterialTheme.typography.titleMedium,
+                                color = WaColors.TextPrimary,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
                             )
-                            Column(
-                                modifier = Modifier.weight(1f),
-                                verticalArrangement = Arrangement.spacedBy(4.dp),
+                            Text(
+                                text = subtitle,
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = WaColors.TextSecondary,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
+                        if (!isGroup) {
+                            IconButton(
+                                onClick = { onPlaceCall(contact.jid, false) },
+                                modifier = Modifier.size(44.dp),
                             ) {
-                                Text(
-                                    text = title,
-                                    style = MaterialTheme.typography.titleMedium,
-                                    color = WaColors.TextPrimary,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis,
+                                Icon(
+                                    Icons.Rounded.Call,
+                                    contentDescription = "Voice call",
+                                    tint = WaColors.TextMuted,
+                                    modifier = Modifier.size(19.dp),
                                 )
-                                Text(
-                                    text = contact.phone.ifBlank { contact.jid },
-                                    style = MaterialTheme.typography.bodyMedium,
-                                    color = WaColors.TextSecondary,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis,
-                                )
-                            }
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                            ) {
-                                IconButton(onClick = { onOpenChat(contact.jid) }) {
-                                    Icon(
-                                        Icons.Rounded.ChatBubbleOutline,
-                                        contentDescription = "Open chat",
-                                        tint = WaColors.Primary,
-                                        modifier = Modifier.size(18.dp),
-                                    )
-                                }
-                                if (!isGroup) {
-                                    IconButton(onClick = { onPlaceCall(contact.jid, false) }) {
-                                        Icon(
-                                            Icons.Rounded.Call,
-                                            contentDescription = "Voice call",
-                                            tint = WaColors.TextSecondary,
-                                            modifier = Modifier.size(18.dp),
-                                        )
-                                    }
-                                    IconButton(onClick = { onPlaceCall(contact.jid, true) }) {
-                                        Icon(
-                                            Icons.Rounded.Videocam,
-                                            contentDescription = "Video call",
-                                            tint = WaColors.TextSecondary,
-                                            modifier = Modifier.size(18.dp),
-                                        )
-                                    }
-                                }
                             }
                         }
-                        HorizontalDivider(
-                            color = WaColors.Divider,
-                            modifier = Modifier.padding(start = WaDimens.ListDividerIndent),
-                        )
                     }
                 }
             }

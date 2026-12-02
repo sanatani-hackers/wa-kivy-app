@@ -2,6 +2,14 @@
 
 All notable changes to **WA power** (`kt.sanatani.wapower`) are documented here following [VERSIONING.md](../VERSIONING.md).
 
+## [0.6.1] - 2026-12-02 (versionCode 7)
+### Changed
+- **WhatsApp Visual Parity Polish (`AMOLED #000000 + Warm Gold #E5C17B`):**
+  - **Updates Screen:** Replaced boxed wrapper cards with WhatsApp's flat scrollable `Status`, `Channels`, and `Communities` layout plus dual bottom-right squircle FABs (`Text` pencil above Gold `Camera+`).
+  - **Profile & Settings Screen:** Redesigned to match WhatsApp's "You" flat hero header (speech-bubble About pill, `88dp` avatar with unclipped Gold camera badge) and clean `66dp` icon-title-subtitle list rows opening focused bottom sheets; added automatic `wa.me/<digits>` QR fallback when WhatsApp Web companion devices reject `GetContactQRLink`.
+  - **Contacts & New Chat Sheet:** Replaced clunky header chips with Search/Refresh icon actions, filtered out nameless raw `@lid` duplicates (`WaDisplayFormatter.isNamelessRawLid`), and upgraded the Chats `+` squircle FAB to a WhatsApp-style **Select contact** sheet with `New group` (`createNewGroup`) and `Message or call unsaved number`.
+  - **Conversation Screen:** Tightened bubble density and darker contrast (`#2B2214` / `#1A1D21`), added inline trailing timestamps/ticks for short messages, standalone large emoji bubbles, `Media, links and docs` menu item, Camera shortcut inside the composer pill, and bright Gold Mic/Send circle.
+
 ## [0.6.0] - 2026-12-02 (versionCode 6)
 ### Added
 - **5-Tab Bottom Navigation:** Reorganized primary navigation to `Chats | Updates | Contacts | Calls | Tools`, with a quick top-right Profile & Settings avatar shortcut on every tab.

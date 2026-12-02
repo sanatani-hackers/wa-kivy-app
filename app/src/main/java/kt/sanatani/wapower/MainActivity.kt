@@ -230,7 +230,7 @@ class MainActivity : ComponentActivity() {
                                     onUpdatePushName = { name -> repo.updateMyPushName(name) },
                                     onUpdateAboutBio = { bio -> repo.updateMyAboutBio(normSelfJid, bio) },
                                     onUpdateProfilePhoto = { uri -> repo.updateMyProfilePhoto(normSelfJid, uri) },
-                                    onFetchQrLink = { revoke -> repo.fetchMyContactQrLink(revoke) },
+                                    onFetchQrLink = { revoke -> repo.fetchMyContactQrLink(revoke, normSelfJid) },
                                     onUpdateOfficialPrivacy = { key, value -> repo.updateOfficialPrivacy(key, value) },
                                     onUnblockContact = { jid -> repo.setUserBlocked(jid, false) },
                                     onUpdateGhost = { transform -> WaClientManager.updateGhost(transform) },
@@ -530,6 +530,9 @@ class MainActivity : ComponentActivity() {
                                                     onQuickDialCall = { target, isVideo ->
                                                         callController.placeCall(target, isVideo)
                                                         currentTab = MainTab.CALLS
+                                                    },
+                                                    onCreateGroup = { grpName, memberJids ->
+                                                        repo.createNewGroup(grpName, memberJids)
                                                     },
                                                     onDownloadStatusMedia = { msgId -> repo.downloadStatusMedia(msgId) },
                                                     onTogglePin = { jid, pin ->

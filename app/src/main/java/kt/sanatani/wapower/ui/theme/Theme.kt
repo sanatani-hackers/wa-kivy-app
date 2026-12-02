@@ -39,11 +39,11 @@ object WaColors {
     val InputBackground = Color(0xFF1A1C1F)
     val InputBorder = Color(0xFF2B2E35)
 
-    // Message bubble surface tokens
-    val OutgoingBubble = Color(0xFF241F16)
-    val IncomingBubble = Color(0xFF141517)
+    // Message bubble surface tokens (richer WhatsApp-grade contrast on AMOLED #000000)
+    val OutgoingBubble = Color(0xFF2B2214)
+    val IncomingBubble = Color(0xFF1A1D21)
 
-    val NavbarBackground = Color(0xFF0A0B0D)
+    val NavbarBackground = Color(0xFF07080A)
     val NavbarSelected = Color(0xFFE5C17B)
     val NavbarUnselected = Color(0xFF7B808A)
 

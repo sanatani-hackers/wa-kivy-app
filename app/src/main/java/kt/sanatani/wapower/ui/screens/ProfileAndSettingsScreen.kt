@@ -39,18 +39,19 @@ import androidx.compose.material.icons.rounded.Block
 import androidx.compose.material.icons.rounded.CameraAlt
 import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.Edit
+import androidx.compose.material.icons.rounded.KeyboardArrowDown
+import androidx.compose.material.icons.rounded.Key
 import androidx.compose.material.icons.rounded.LinkOff
+import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.Notifications
-import androidx.compose.material.icons.rounded.Person
 import androidx.compose.material.icons.rounded.QrCode2
 import androidx.compose.material.icons.rounded.Refresh
-import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material.icons.rounded.SettingsEthernet
 import androidx.compose.material.icons.rounded.Share
 import androidx.compose.material.icons.rounded.Shield
+import androidx.compose.material.icons.rounded.Storage
 import androidx.compose.material.icons.rounded.Sync
 import androidx.compose.material.icons.rounded.SystemUpdate
-import androidx.compose.material.icons.rounded.VerifiedUser
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -76,11 +77,14 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
@@ -91,22 +95,27 @@ import kt.sanatani.wapower.BuildConfig
 import kt.sanatani.wapower.core.GhostConfig
 import kt.sanatani.wapower.core.OfficialPrivacySnapshot
 import kt.sanatani.wapower.core.PrivacyOptionSpec
-import kt.sanatani.wapower.core.SyncState
 import kt.sanatani.wapower.core.UpdatesAndProfileHelper
 import kt.sanatani.wapower.core.WaDisplayFormatter
 import kt.sanatani.wapower.core.WaUiState
 import kt.sanatani.wapower.db.BlockedContactEntity
 import kt.sanatani.wapower.db.ContactEntity
 import kt.sanatani.wapower.db.normalizeJid
-import kt.sanatani.wapower.ui.components.WaAnimatedSection
 import kt.sanatani.wapower.ui.components.WaAvatar
-import kt.sanatani.wapower.ui.components.WaPulseDot
 import kt.sanatani.wapower.ui.components.WaSecondaryButton
-import kt.sanatani.wapower.ui.components.WaSectionCard
 import kt.sanatani.wapower.ui.components.WaSwitchRow
 import kt.sanatani.wapower.ui.theme.WaColors
 import kt.sanatani.wapower.ui.theme.WaDimens
 import kt.sanatani.wapower.ui.theme.WaShapes
+
+private enum class SettingsSheetKind {
+    ACCOUNT_SESSION,
+    OFFICIAL_PRIVACY,
+    GHOST_CONTROLS,
+    PERMISSIONS_NOTIF,
+    STORAGE_DIAG,
+    UPDATES_ABOUT,
+}
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -139,10 +148,12 @@ fun ProfileAndSettingsScreen(
 
     val selfName = state.pushName?.takeIf { it.isNotBlank() }
         ?: (state.selfJid?.let { WaDisplayFormatter.formatPhoneDisplay(it) } ?: "My Profile")
+    val formattedPhone = state.selfJid?.let { WaDisplayFormatter.formatPhoneDisplay(it) } ?: "Not paired"
     var myBio by remember(selfContact?.about) { mutableStateOf(selfContact?.about.orEmpty()) }
     var notice by remember { mutableStateOf<String?>(null) }
     var refreshing by remember { mutableStateOf(false) }
 
+    var activeSheet by remember { mutableStateOf<SettingsSheetKind?>(null) }
     var showEditNameDialog by remember { mutableStateOf(false) }
     var nameDraft by remember { mutableStateOf("") }
     var showEditBioDialog by remember { mutableStateOf(false) }
@@ -203,46 +214,57 @@ fun ProfileAndSettingsScreen(
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .heightIn(min = WaDimens.HeaderHeight)
-                        .padding(horizontal = 4.dp, vertical = 4.dp),
+                        .heightIn(min = 56.dp)
+                        .padding(horizontal = 4.dp, vertical = 2.dp),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.SpaceBetween,
                 ) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        IconButton(onClick = onBack, modifier = Modifier.size(48.dp)) {
-                            Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = "Back", tint = WaColors.TextPrimary)
-                        }
-                        Column {
-                            Text("Profile & Settings", style = MaterialTheme.typography.titleLarge, color = WaColors.TextPrimary)
-                            Text(
-                                text = state.selfJid?.let { WaDisplayFormatter.formatPhoneDisplay(it) } ?: "Session",
-                                style = MaterialTheme.typography.labelSmall,
-                                color = WaColors.TextSecondary,
-                            )
-                        }
+                    IconButton(onClick = onBack, modifier = Modifier.size(48.dp)) {
+                        Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = "Back", tint = WaColors.TextPrimary)
                     }
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         IconButton(
+                            enabled = !loadingQr,
+                            onClick = {
+                                loadingQr = true
+                                scope.launch {
+                                    onFetchQrLink(false)
+                                        .onSuccess { qrLink = it }
+                                        .onFailure { notice = it.message ?: "QR unavailable" }
+                                    loadingQr = false
+                                }
+                            },
+                            modifier = Modifier.size(44.dp),
+                        ) {
+                            Icon(Icons.Rounded.QrCode2, contentDescription = "My QR Code", tint = WaColors.TextPrimary)
+                        }
+                        IconButton(
+                            enabled = !refreshing,
                             onClick = {
                                 refreshing = true
                                 scope.launch {
                                     onFetchMyBio().onSuccess { b -> if (b.isNotBlank()) myBio = b }
                                     onRefreshProfileAndPrivacy()
                                     refreshing = false
-                                    notice = "Profile & privacy refreshed"
+                                    notice = "Profile synced"
                                 }
                             },
-                            enabled = !refreshing,
-                            modifier = Modifier.size(48.dp),
+                            modifier = Modifier.size(44.dp),
                         ) {
                             if (refreshing) {
                                 CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp, color = WaColors.Primary)
                             } else {
-                                Icon(Icons.Rounded.Refresh, contentDescription = "Refresh", tint = WaColors.Primary)
+                                Icon(Icons.Rounded.Refresh, contentDescription = "Refresh", tint = WaColors.TextPrimary)
                             }
                         }
-                        Box(modifier = Modifier.padding(end = 10.dp)) {
-                            WaPulseDot(active = state.syncState == SyncState.READY)
+                        IconButton(
+                            onClick = {
+                                nameDraft = state.pushName.orEmpty()
+                                showEditNameDialog = true
+                            },
+                            modifier = Modifier.size(44.dp),
+                        ) {
+                            Icon(Icons.Rounded.Edit, contentDescription = "Edit display name", tint = WaColors.TextPrimary)
                         }
                     }
                 }
@@ -269,325 +291,384 @@ fun ProfileAndSettingsScreen(
                 .fillMaxSize()
                 .padding(innerPadding)
                 .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Bottom)),
-            contentPadding = PaddingValues(horizontal = WaDimens.ScreenHorizontal, vertical = 14.dp),
-            verticalArrangement = Arrangement.spacedBy(WaDimens.SectionGap),
+            contentPadding = PaddingValues(bottom = 28.dp),
         ) {
-            // 1. My Profile Card
-            item(key = "prof_card") {
-                WaSectionCard(title = "My Profile", icon = Icons.Rounded.Person) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(14.dp),
+            // Hero Profile Banner (Exact WhatsApp You/Settings style)
+            item(key = "wa_you_hero") {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .background(
+                            Brush.verticalGradient(
+                                listOf(WaColors.BackgroundSecondary, WaColors.Background)
+                            )
+                        )
+                        .padding(horizontal = 24.dp, vertical = 14.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    // Speech-bubble About pill above avatar
+                    Surface(
+                        color = WaColors.SurfaceElevated,
+                        shape = RoundedCornerShape(18.dp),
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(18.dp))
+                            .clickable {
+                                bioDraft = myBio
+                                showEditBioDialog = true
+                            },
+                    ) {
+                        Text(
+                            text = myBio.ifBlank { "Tap to set About bio" },
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = if (myBio.isBlank()) WaColors.TextSecondary else WaColors.TextPrimary,
+                            textAlign = TextAlign.Center,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
+                        )
+                    }
+
+                    // 88dp Avatar with clean unclipped Gold camera badge
+                    Box(
+                        modifier = Modifier.size(92.dp),
+                        contentAlignment = Alignment.Center,
                     ) {
                         Box(
                             modifier = Modifier
-                                .size(74.dp)
+                                .size(88.dp)
                                 .clip(CircleShape)
                                 .clickable {
-                                    photoPicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
+                                    photoPicker.launch(
+                                        PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
+                                    )
                                 },
                         ) {
                             WaAvatar(
                                 name = selfName,
                                 avatarPath = selfContact?.avatarPath.orEmpty(),
-                                size = 74.dp,
+                                size = 88.dp,
                             )
-                            Surface(
-                                color = WaColors.Primary,
-                                shape = CircleShape,
-                                modifier = Modifier
-                                    .align(Alignment.BottomEnd)
-                                    .size(24.dp)
-                                    .border(2.dp, WaColors.Surface, CircleShape),
-                            ) {
-                                Box(contentAlignment = Alignment.Center) {
-                                    Icon(Icons.Rounded.CameraAlt, contentDescription = "Change photo", tint = WaColors.ButtonText, modifier = Modifier.size(14.dp))
-                                }
-                            }
                         }
-
-                        Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .clip(RoundedCornerShape(8.dp))
-                                    .clickable {
-                                        nameDraft = state.pushName.orEmpty()
-                                        showEditNameDialog = true
-                                    }
-                                    .padding(vertical = 2.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.SpaceBetween,
-                            ) {
-                                Column(modifier = Modifier.weight(1f)) {
-                                    Text("Display name", style = MaterialTheme.typography.labelSmall, color = WaColors.TextMuted)
-                                    Text(selfName, style = MaterialTheme.typography.titleMedium, color = WaColors.TextPrimary, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                }
-                                Icon(Icons.Rounded.Edit, contentDescription = "Edit name", tint = WaColors.Primary, modifier = Modifier.size(18.dp))
-                            }
-
-                            HorizontalDivider(color = WaColors.Divider)
-
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .clip(RoundedCornerShape(8.dp))
-                                    .clickable {
-                                        bioDraft = myBio
-                                        showEditBioDialog = true
-                                    }
-                                    .padding(vertical = 2.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.SpaceBetween,
-                            ) {
-                                Column(modifier = Modifier.weight(1f)) {
-                                    Text("About", style = MaterialTheme.typography.labelSmall, color = WaColors.TextMuted)
-                                    Text(
-                                        text = myBio.ifBlank { "Tap to set About bio" },
-                                        style = MaterialTheme.typography.bodyMedium,
-                                        color = if (myBio.isBlank()) WaColors.TextMuted else WaColors.TextSecondary,
-                                        maxLines = 2,
-                                        overflow = TextOverflow.Ellipsis,
+                        Surface(
+                            color = WaColors.Primary,
+                            shape = CircleShape,
+                            modifier = Modifier
+                                .align(Alignment.BottomEnd)
+                                .size(28.dp)
+                                .border(2.dp, WaColors.Background, CircleShape)
+                                .clickable {
+                                    photoPicker.launch(
+                                        PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
                                     )
-                                }
-                                Icon(Icons.Rounded.Edit, contentDescription = "Edit bio", tint = WaColors.Primary, modifier = Modifier.size(18.dp))
+                                },
+                        ) {
+                            Box(contentAlignment = Alignment.Center) {
+                                Icon(Icons.Rounded.CameraAlt, contentDescription = "Change photo", tint = WaColors.ButtonText, modifier = Modifier.size(15.dp))
                             }
                         }
                     }
 
-                    WaSecondaryButton(
-                        text = if (loadingQr) "Loading QR..." else "My Contact QR Code",
-                        icon = Icons.Rounded.QrCode2,
-                        loading = loadingQr,
-                        enabled = !loadingQr,
-                        modifier = Modifier.fillMaxWidth(),
-                        onClick = {
-                            loadingQr = true
-                            scope.launch {
-                                onFetchQrLink(false)
-                                    .onSuccess { link -> qrLink = link }
-                                    .onFailure { notice = it.message ?: "QR load failed" }
-                                loadingQr = false
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(4.dp),
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(8.dp))
+                            .clickable {
+                                nameDraft = state.pushName.orEmpty()
+                                showEditNameDialog = true
                             }
-                        },
+                            .padding(horizontal = 8.dp, vertical = 2.dp),
+                    ) {
+                        Text(
+                            text = selfName,
+                            style = MaterialTheme.typography.headlineMedium,
+                            color = WaColors.TextPrimary,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                        Icon(Icons.Rounded.KeyboardArrowDown, contentDescription = "Edit name", tint = WaColors.TextSecondary, modifier = Modifier.size(20.dp))
+                    }
+
+                    Text(
+                        text = formattedPhone,
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = WaColors.TextSecondary,
                     )
                 }
+                HorizontalDivider(color = WaColors.Divider)
             }
 
-            // 2. Official Account Privacy
-            item(key = "official_privacy") {
-                val snap = officialPrivacy ?: OfficialPrivacySnapshot()
-                WaSectionCard(title = "Account privacy (WhatsApp)", icon = Icons.Rounded.VerifiedUser) {
-                    UpdatesAndProfileHelper.OFFICIAL_PRIVACY_ROWS.forEachIndexed { idx, spec ->
-                        val curWire = when (spec.settingKey) {
-                            "last" -> snap.lastSeen
-                            "online" -> snap.online
-                            "profile" -> snap.profilePhoto
-                            "status" -> snap.aboutStatus
-                            "groupadd" -> snap.groupAdd
-                            "calladd" -> snap.callAdd
-                            else -> "contacts"
+            // Flat WhatsApp Settings Rows (No boxy nested cards!)
+            item(key = "row_account") {
+                WhatsAppSettingRow(
+                    icon = Icons.Rounded.Key,
+                    title = "Account & Session",
+                    subtitle = "${state.chatCount} chats • ${state.messageCount} msgs • ${state.syncState.name.lowercase()}",
+                    onClick = { activeSheet = SettingsSheetKind.ACCOUNT_SESSION },
+                )
+            }
+            item(key = "row_privacy") {
+                val blockedCount = blockedContacts.size
+                WhatsAppSettingRow(
+                    icon = Icons.Rounded.Lock,
+                    title = "Privacy",
+                    subtitle = "Last seen, profile photo, about, blocked ($blockedCount)",
+                    onClick = { activeSheet = SettingsSheetKind.OFFICIAL_PRIVACY },
+                )
+            }
+            item(key = "row_ghost") {
+                val enabledCount = listOf(
+                    state.ghostConfig.ghostRead,
+                    state.ghostConfig.ghostPresence,
+                    state.ghostConfig.ghostTyping,
+                    state.ghostConfig.ghostViewOnceInline,
+                ).count { it }
+                WhatsAppSettingRow(
+                    icon = Icons.Rounded.Shield,
+                    title = "Stealth & Ghost Controls",
+                    subtitle = "$enabledCount of 4 passive shields active",
+                    onClick = { activeSheet = SettingsSheetKind.GHOST_CONTROLS },
+                )
+            }
+            item(key = "row_notif") {
+                WhatsAppSettingRow(
+                    icon = Icons.Rounded.Notifications,
+                    title = "Notifications & Battery",
+                    subtitle = "App notification channels, background service",
+                    onClick = { activeSheet = SettingsSheetKind.PERMISSIONS_NOTIF },
+                )
+            }
+            item(key = "row_storage") {
+                WhatsAppSettingRow(
+                    icon = Icons.Rounded.Storage,
+                    title = "Storage & Diagnostics",
+                    subtitle = "Clear local media cache, export engine logs",
+                    onClick = { activeSheet = SettingsSheetKind.STORAGE_DIAG },
+                )
+            }
+            item(key = "row_about") {
+                WhatsAppSettingRow(
+                    icon = Icons.Rounded.SystemUpdate,
+                    title = "App updates & About",
+                    subtitle = "WA power v${BuildConfig.VERSION_NAME} • Neonize ${state.nativeVersion.ifBlank { "-" }}",
+                    onClick = { activeSheet = SettingsSheetKind.UPDATES_ABOUT },
+                )
+            }
+        }
+    }
+
+    // ---- Focused Bottom Sheets for each WhatsApp Settings Row ----
+    activeSheet?.let { kind ->
+        ModalBottomSheet(
+            onDismissRequest = { activeSheet = null },
+            containerColor = WaColors.Surface,
+            contentColor = WaColors.TextPrimary,
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = WaDimens.ScreenHorizontal, vertical = 10.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+                when (kind) {
+                    SettingsSheetKind.ACCOUNT_SESSION -> {
+                        Text("Account & Session", style = MaterialTheme.typography.titleLarge, color = WaColors.TextPrimary)
+                        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                            WaSecondaryButton(
+                                text = "Connection",
+                                icon = Icons.Rounded.SettingsEthernet,
+                                modifier = Modifier.weight(1f),
+                                onClick = {
+                                    activeSheet = null
+                                    onOpenConnectionView()
+                                },
+                            )
+                            WaSecondaryButton(
+                                text = "Resync",
+                                icon = Icons.Rounded.Sync,
+                                iconTint = WaColors.TextSecondary,
+                                modifier = Modifier.weight(1f),
+                                onClick = {
+                                    activeSheet = null
+                                    onResyncContacts()
+                                    notice = "Syncing contacts & groups..."
+                                },
+                            )
                         }
+                        WaSecondaryButton(
+                            text = "Unlink session",
+                            icon = Icons.Rounded.LinkOff,
+                            iconTint = WaColors.Danger,
+                            textColor = WaColors.Danger,
+                            borderColor = WaColors.Danger.copy(alpha = 0.45f),
+                            modifier = Modifier.fillMaxWidth(),
+                            onClick = {
+                                activeSheet = null
+                                showConfirmUnlink = true
+                            },
+                        )
+                    }
+
+                    SettingsSheetKind.OFFICIAL_PRIVACY -> {
+                        val snap = officialPrivacy ?: OfficialPrivacySnapshot()
+                        Text("Official Account Privacy", style = MaterialTheme.typography.titleLarge, color = WaColors.TextPrimary)
+                        UpdatesAndProfileHelper.OFFICIAL_PRIVACY_ROWS.forEach { spec ->
+                            val curWire = when (spec.settingKey) {
+                                "last" -> snap.lastSeen
+                                "online" -> snap.online
+                                "profile" -> snap.profilePhoto
+                                "status" -> snap.aboutStatus
+                                "groupadd" -> snap.groupAdd
+                                "calladd" -> snap.callAdd
+                                else -> "contacts"
+                            }
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .heightIn(min = 48.dp)
+                                    .clip(RoundedCornerShape(WaShapes.InputRadius))
+                                    .clickable { editingPrivacySpec = spec }
+                                    .padding(vertical = 6.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                            ) {
+                                Text(spec.label, style = MaterialTheme.typography.bodyLarge, color = WaColors.TextPrimary, modifier = Modifier.weight(1f))
+                                Text(UpdatesAndProfileHelper.privacyValueLabel(curWire), style = MaterialTheme.typography.labelLarge, color = WaColors.Primary)
+                            }
+                        }
+                        HorizontalDivider(color = WaColors.Divider)
+                        WaSwitchRow(
+                            title = "Official read receipts",
+                            subtitle = "Server-side blue ticks setting",
+                            checked = snap.readReceipts != "none",
+                            onCheckedChange = { enabled ->
+                                scope.launch {
+                                    onUpdateOfficialPrivacy("readreceipts", if (enabled) "all" else "none")
+                                        .onFailure { notice = it.message ?: "Privacy update failed" }
+                                }
+                            },
+                        )
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .heightIn(min = 50.dp)
+                                .heightIn(min = 48.dp)
                                 .clip(RoundedCornerShape(WaShapes.InputRadius))
-                                .clickable { editingPrivacySpec = spec }
+                                .clickable {
+                                    activeSheet = null
+                                    showBlockedSheet = true
+                                }
                                 .padding(vertical = 6.dp),
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.SpaceBetween,
                         ) {
-                            Text(spec.label, style = MaterialTheme.typography.bodyLarge, color = WaColors.TextPrimary, modifier = Modifier.weight(1f))
-                            Text(
-                                text = UpdatesAndProfileHelper.privacyValueLabel(curWire),
-                                style = MaterialTheme.typography.labelLarge,
-                                color = WaColors.Primary,
-                            )
-                        }
-                        if (idx < UpdatesAndProfileHelper.OFFICIAL_PRIVACY_ROWS.lastIndex) {
-                            HorizontalDivider(color = WaColors.Divider)
-                        }
-                    }
-
-                    HorizontalDivider(color = WaColors.Divider)
-
-                    WaSwitchRow(
-                        title = "Official read receipts",
-                        subtitle = "Server-side blue ticks setting",
-                        checked = snap.readReceipts != "none",
-                        onCheckedChange = { enabled ->
-                            scope.launch {
-                                onUpdateOfficialPrivacy("readreceipts", if (enabled) "all" else "none")
-                                    .onFailure { notice = it.message ?: "Privacy update failed" }
+                            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                                Icon(Icons.Rounded.Block, contentDescription = null, tint = WaColors.Danger, modifier = Modifier.size(18.dp))
+                                Text("Blocked contacts", style = MaterialTheme.typography.bodyLarge, color = WaColors.TextPrimary)
                             }
-                        },
-                    )
-
-                    HorizontalDivider(color = WaColors.Divider)
-
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .heightIn(min = 50.dp)
-                            .clip(RoundedCornerShape(WaShapes.InputRadius))
-                            .clickable { showBlockedSheet = true }
-                            .padding(vertical = 6.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                    ) {
-                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                            Icon(Icons.Rounded.Block, contentDescription = null, tint = WaColors.Danger, modifier = Modifier.size(18.dp))
-                            Text("Blocked contacts", style = MaterialTheme.typography.bodyLarge, color = WaColors.TextPrimary)
+                            Text("${blockedContacts.size} blocked", style = MaterialTheme.typography.labelLarge, color = WaColors.Primary)
                         }
-                        Text("${blockedContacts.size} blocked", style = MaterialTheme.typography.labelLarge, color = WaColors.TextSecondary)
                     }
-                }
-            }
 
-            // 3. App Stealth & Ghost Privacy Controls (single canonical location)
-            item(key = "set_ghost") {
-                WaSectionCard(title = "Stealth & Ghost Controls", icon = Icons.Rounded.Shield) {
-                    WaSwitchRow("Ghost read", "Hide blue read receipts locally", state.ghostConfig.ghostRead) { v ->
-                        onUpdateGhost { it.copy(ghostRead = v) }
+                    SettingsSheetKind.GHOST_CONTROLS -> {
+                        Text("Stealth & Ghost Controls", style = MaterialTheme.typography.titleLarge, color = WaColors.TextPrimary)
+                        WaSwitchRow("Ghost read", "Hide blue read receipts locally", state.ghostConfig.ghostRead) { v ->
+                            onUpdateGhost { it.copy(ghostRead = v) }
+                        }
+                        WaSwitchRow("Ghost presence", "Appear offline while active", state.ghostConfig.ghostPresence) { v ->
+                            onUpdateGhost { it.copy(ghostPresence = v) }
+                        }
+                        WaSwitchRow("Ghost typing", "Hide typing and recording status", state.ghostConfig.ghostTyping) { v ->
+                            onUpdateGhost { it.copy(ghostTyping = v) }
+                        }
+                        WaSwitchRow("Ghost view-once", "Save view-once media locally", state.ghostConfig.ghostViewOnceInline) { v ->
+                            onUpdateGhost { it.copy(ghostViewOnceInline = v) }
+                        }
                     }
-                    WaSwitchRow("Ghost presence", "Appear offline while active", state.ghostConfig.ghostPresence) { v ->
-                        onUpdateGhost { it.copy(ghostPresence = v) }
-                    }
-                    WaSwitchRow("Ghost typing", "Hide typing and recording status", state.ghostConfig.ghostTyping) { v ->
-                        onUpdateGhost { it.copy(ghostTyping = v) }
-                    }
-                    WaSwitchRow("Ghost view-once", "Save view-once media locally", state.ghostConfig.ghostViewOnceInline) { v ->
-                        onUpdateGhost { it.copy(ghostViewOnceInline = v) }
-                    }
-                }
-            }
 
-            // 4. Session & Sync
-            item(key = "set_session") {
-                WaSectionCard(title = "Session & Sync", icon = Icons.Rounded.Settings) {
-                    Text(
-                        text = "${state.chatCount} chats  •  ${state.messageCount} msgs  •  ${state.contactCount} contacts",
-                        style = MaterialTheme.typography.labelMedium,
-                        color = WaColors.TextSecondary,
-                    )
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(WaDimens.RowGap),
-                    ) {
+                    SettingsSheetKind.PERMISSIONS_NOTIF -> {
+                        Text("Notifications & Battery", style = MaterialTheme.typography.titleLarge, color = WaColors.TextPrimary)
                         WaSecondaryButton(
-                            text = "Connection",
-                            onClick = onOpenConnectionView,
-                            icon = Icons.Rounded.SettingsEthernet,
-                            modifier = Modifier.weight(1f),
-                        )
-                        WaSecondaryButton(
-                            text = "Resync",
-                            onClick = onResyncContacts,
-                            icon = Icons.Rounded.Sync,
-                            iconTint = WaColors.TextSecondary,
-                            modifier = Modifier.weight(1f),
-                        )
-                    }
-                    WaSecondaryButton(
-                        text = "Unlink session",
-                        onClick = { showConfirmUnlink = true },
-                        icon = Icons.Rounded.LinkOff,
-                        iconTint = WaColors.Danger,
-                        textColor = WaColors.Danger,
-                        borderColor = WaColors.Danger.copy(alpha = 0.45f),
-                        modifier = Modifier.fillMaxWidth(),
-                    )
-                }
-            }
-
-            // 5. Permissions & Service
-            item(key = "set_perms") {
-                WaSectionCard(title = "Permissions & Service", icon = Icons.Rounded.Notifications) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(WaDimens.RowGap),
-                    ) {
-                        WaSecondaryButton(
-                            text = "Notifications",
-                            onClick = {
-                                runCatching {
-                                    val intent = Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS).apply {
-                                        putExtra(Settings.EXTRA_APP_PACKAGE, context.packageName)
-                                    }
-                                    context.startActivity(intent)
-                                }
-                            },
+                            text = "Notification settings",
                             icon = Icons.Rounded.Notifications,
-                            modifier = Modifier.weight(1f),
-                        )
-                        WaSecondaryButton(
-                            text = "App / Battery",
+                            modifier = Modifier.fillMaxWidth(),
                             onClick = {
                                 runCatching {
-                                    val intent = Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS).apply {
-                                        data = Uri.parse("package:${context.packageName}")
-                                    }
-                                    context.startActivity(intent)
+                                    context.startActivity(
+                                        Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS).apply {
+                                            putExtra(Settings.EXTRA_APP_PACKAGE, context.packageName)
+                                        }
+                                    )
                                 }
                             },
+                        )
+                        WaSecondaryButton(
+                            text = "Battery & app permissions",
                             icon = Icons.Rounded.BatteryChargingFull,
                             iconTint = WaColors.TextSecondary,
-                            modifier = Modifier.weight(1f),
-                        )
-                    }
-                }
-            }
-
-            // 6. About & Diagnostics
-            item(key = "set_ota") {
-                WaSectionCard(title = "About & Diagnostics", icon = Icons.Rounded.SystemUpdate) {
-                    Text(
-                        text = "WA power v${BuildConfig.VERSION_NAME} • Neonize ${state.nativeVersion.ifBlank { "-" }}",
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = WaColors.TextSecondary,
-                    )
-                    WaSecondaryButton(
-                        text = if (otaBusy) "Checking..." else "Check release",
-                        loading = otaBusy,
-                        onClick = {
-                            otaBusy = true
-                            scope.launch {
-                                otaStatus = onCheckUpdates()
-                                otaBusy = false
-                            }
-                        },
-                        icon = Icons.Rounded.SystemUpdate,
-                        modifier = Modifier.fillMaxWidth(),
-                    )
-                    WaAnimatedSection(visible = otaStatus.isNotBlank()) {
-                        Text(otaStatus, style = MaterialTheme.typography.labelMedium, color = WaColors.PrimaryLight)
-                    }
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(WaDimens.RowGap),
-                    ) {
-                        WaSecondaryButton(
-                            text = "Export logs",
-                            onClick = { exportLogLauncher.launch("wa-power-logs.txt") },
-                            modifier = Modifier.weight(1f),
-                        )
-                        WaSecondaryButton(
-                            text = "Clear cache",
+                            modifier = Modifier.fillMaxWidth(),
                             onClick = {
-                                scope.launch {
-                                    maintNote = onClearMediaCache().getOrElse { "Clear failed: ${it.message}" }
+                                runCatching {
+                                    context.startActivity(
+                                        Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS).apply {
+                                            data = Uri.parse("package:${context.packageName}")
+                                        }
+                                    )
                                 }
                             },
-                            textColor = WaColors.TextSecondary,
-                            modifier = Modifier.weight(1f),
                         )
                     }
-                    WaAnimatedSection(visible = maintNote.isNotBlank()) {
-                        Text(maintNote, style = MaterialTheme.typography.labelMedium, color = WaColors.PrimaryLight)
+
+                    SettingsSheetKind.STORAGE_DIAG -> {
+                        Text("Storage & Diagnostics", style = MaterialTheme.typography.titleLarge, color = WaColors.TextPrimary)
+                        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                            WaSecondaryButton(
+                                text = "Export logs",
+                                modifier = Modifier.weight(1f),
+                                onClick = { exportLogLauncher.launch("wa-power-logs.txt") },
+                            )
+                            WaSecondaryButton(
+                                text = "Clear cache",
+                                textColor = WaColors.TextSecondary,
+                                modifier = Modifier.weight(1f),
+                                onClick = {
+                                    scope.launch {
+                                        maintNote = onClearMediaCache().getOrElse { "Clear failed: ${it.message}" }
+                                    }
+                                },
+                            )
+                        }
+                        if (maintNote.isNotBlank()) {
+                            Text(maintNote, style = MaterialTheme.typography.labelMedium, color = WaColors.PrimaryLight)
+                        }
+                    }
+
+                    SettingsSheetKind.UPDATES_ABOUT -> {
+                        Text("App updates & About", style = MaterialTheme.typography.titleLarge, color = WaColors.TextPrimary)
+                        Text(
+                            text = "WA power v${BuildConfig.VERSION_NAME} (build ${BuildConfig.VERSION_CODE})\nNative core: ${state.nativeVersion.ifBlank { "-" }}",
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = WaColors.TextSecondary,
+                        )
+                        WaSecondaryButton(
+                            text = if (otaBusy) "Checking..." else "Check release",
+                            icon = Icons.Rounded.SystemUpdate,
+                            loading = otaBusy,
+                            modifier = Modifier.fillMaxWidth(),
+                            onClick = {
+                                otaBusy = true
+                                scope.launch {
+                                    otaStatus = onCheckUpdates()
+                                    otaBusy = false
+                                }
+                            },
+                        )
+                        if (otaStatus.isNotBlank()) {
+                            Text(otaStatus, style = MaterialTheme.typography.labelMedium, color = WaColors.PrimaryLight)
+                        }
                     }
                 }
+                Spacer(Modifier.height(16.dp))
             }
         }
     }
@@ -699,7 +780,7 @@ fun ProfileAndSettingsScreen(
                     verticalArrangement = Arrangement.spacedBy(12.dp),
                 ) {
                     Text(selfName, style = MaterialTheme.typography.titleLarge, color = WaColors.TextPrimary)
-                    Text("Scan to add me on WhatsApp", style = MaterialTheme.typography.labelMedium, color = WaColors.TextSecondary)
+                    Text("Scan to chat on WhatsApp", style = MaterialTheme.typography.labelMedium, color = WaColors.TextSecondary)
                     Box(
                         modifier = Modifier
                             .size(220.dp)
@@ -728,7 +809,7 @@ fun ProfileAndSettingsScreen(
                             modifier = Modifier.weight(1f),
                             onClick = {
                                 clipboard.setText(AnnotatedString(link))
-                                notice = "QR link copied"
+                                notice = "Link copied"
                             },
                         )
                         WaSecondaryButton(
@@ -754,7 +835,7 @@ fun ProfileAndSettingsScreen(
                                 scope.launch {
                                     onFetchQrLink(true)
                                         .onSuccess { fresh -> qrLink = fresh; notice = "QR code reset" }
-                                        .onFailure { notice = it.message ?: "Reset failed" }
+                                        .onFailure { notice = it.message ?: "Reset requires primary phone" }
                                 }
                             },
                         ) { Text("Reset QR", color = WaColors.Danger) }
@@ -870,5 +951,46 @@ fun ProfileAndSettingsScreen(
                 TextButton(onClick = { showConfirmUnlink = false }) { Text("Cancel", color = WaColors.TextSecondary) }
             },
         )
+    }
+}
+
+@Composable
+private fun WhatsAppSettingRow(
+    icon: ImageVector,
+    title: String,
+    subtitle: String,
+    onClick: () -> Unit,
+) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .heightIn(min = 66.dp)
+            .clickable(onClick = onClick)
+            .padding(horizontal = 20.dp, vertical = 12.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(20.dp),
+    ) {
+        Icon(
+            imageVector = icon,
+            contentDescription = null,
+            tint = WaColors.TextSecondary,
+            modifier = Modifier.size(24.dp),
+        )
+        Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+            Text(
+                text = title,
+                style = MaterialTheme.typography.titleMedium,
+                color = WaColors.TextPrimary,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+            Text(
+                text = subtitle,
+                style = MaterialTheme.typography.bodyMedium,
+                color = WaColors.TextSecondary,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
     }
 }

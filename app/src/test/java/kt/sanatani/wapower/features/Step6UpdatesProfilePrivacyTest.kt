@@ -1,6 +1,7 @@
 package kt.sanatani.wapower.features
 
 import kt.sanatani.wapower.core.UpdatesAndProfileHelper
+import kt.sanatani.wapower.core.WaDisplayFormatter
 import kt.sanatani.wapower.db.MessageEntity
 import kt.sanatani.wapower.ui.components.MainTab
 import org.junit.Assert.assertEquals
@@ -63,5 +64,9 @@ class Step6UpdatesProfilePrivacyTest {
         val rx = UpdatesAndProfileHelper.parseReactionCounts("{\"❤️\":12,\"👍\":3}")
         assertEquals(12, rx["❤️"])
         assertEquals(3, rx["👍"])
+
+        assertTrue(WaDisplayFormatter.isNamelessRawLid("104183575367862@lid", "", "", ""))
+        assertFalse(WaDisplayFormatter.isNamelessRawLid("104183575367862@lid", "Somnath", "", ""))
+        assertFalse(WaDisplayFormatter.isNamelessRawLid("919876543210@s.whatsapp.net", "", "", ""))
     }
 }
