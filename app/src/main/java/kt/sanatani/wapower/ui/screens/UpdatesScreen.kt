@@ -2,6 +2,7 @@ package kt.sanatani.wapower.ui.screens
 
 import android.net.Uri
 import android.provider.OpenableColumns
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
@@ -157,6 +158,11 @@ fun UpdatesScreen(
 
     var searchOpen by rememberSaveable { mutableStateOf(false) }
     var searchQuery by rememberSaveable { mutableStateOf("") }
+
+    BackHandler(enabled = searchOpen || searchQuery.isNotBlank()) {
+        searchOpen = false
+        searchQuery = ""
+    }
     var statusNotice by remember { mutableStateOf<String?>(null) }
     var postingStatus by remember { mutableStateOf(false) }
 

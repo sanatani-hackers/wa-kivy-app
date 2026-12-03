@@ -2,6 +2,17 @@
 
 All notable changes to **WA power** (`kt.sanatani.wapower`) are documented here following [VERSIONING.md](../VERSIONING.md).
 
+## [0.11.0] - 2026-12-03 (versionCode 12)
+### Changed
+- **Complete Remaining-Screen UI Overhaul + Frosted Obsidian Chrome (`CallsScreen`, `ToolsScreen`, `ContactsScreen`, `ConnectScreen`, `WaCommonUi`):**
+  - **`CallsScreen`:** Replaced boxy dialer & YouTube deck cards with a crisp WhatsApp Calls layout (`Calls` header + YouTube Deck sheet button, flat filter chips, clean recent call rows with callbacks, bottom-right squircle Gold call FAB -> New Call sheet, and dedicated Stream Deck modal sheet).
+  - **`ToolsScreen`:** Replaced 6 heavy form cards with a sleek Protection quick-toggle card + flat WhatsApp-style menu rows (`WaFlatMenuRow`) opening focused modal bottom sheets for Universal AI, Call Guard, Auto-Responder, Reminders, and Session Backup, plus prominent In-App File Manager entry.
+  - **`ContactsScreen`:** Moved the number registration checker into a sleek bottom sheet & squircle FAB, leaving clean searchable flat contact rows with `contentType` recycling.
+  - **`ConnectScreen`:** Centered linked-companion hero header, status pill badge, unified `8-Digit Code / QR Code` pairing surface, 3-column telemetry bar, and bottom-sheet engine logs.
+  - **`WaBottomBar`:** Added subtle frosted obsidian glass top hairline (`Brush.horizontalGradient` + translucent surface) while preserving 120fps scrolling.
+- **Complete System Back Navigation Hierarchy (`MainActivity` + All Tabs & Chat):**
+  - Fixed system Back button unexpectedly closing the app across sub-screens: pressing Back now cleanly minimizes active call overlay, closes emoji/reply/edit/search/selection states inside conversations, clears active search/filters on Chats/Updates/Contacts/Calls, returns from Updates/Contacts/Calls/Tools back to Chats (`MainTab.CHATS`), and exits only from the root Chats screen.
+
 ## [0.10.0] - 2026-12-03 (versionCode 11)
 ### Changed
 - **120fps Smoothness & Native WhatsApp Feel Overhaul:**

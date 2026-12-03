@@ -333,13 +333,21 @@ fun ChatDetailScreen(
             listState.animateScrollToItem(idx)
         }
     }
-    BackHandler(enabled = inChatSearchOpen || selectedMsgIds.isNotEmpty()) {
+    BackHandler(
+        enabled = selectedMsgIds.isNotEmpty() || inChatSearchOpen || showEmojiBar || replyTo != null || editingMsg != null
+    ) {
         when {
             selectedMsgIds.isNotEmpty() -> selectedMsgIds = emptySet()
             inChatSearchOpen -> {
                 inChatSearchOpen = false
                 inChatSearchQuery = ""
                 onClearHighlight()
+            }
+            showEmojiBar -> showEmojiBar = false
+            replyTo != null -> replyTo = null
+            editingMsg != null -> {
+                editingMsg = null
+                inputText = WaDraftStore.getDraft(chatJid)
             }
         }
     }

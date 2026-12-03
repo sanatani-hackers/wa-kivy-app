@@ -177,24 +177,6 @@ class MainActivity : ComponentActivity() {
                     state.phase == ConnectionPhase.CONNECTED ||
                     state.phase == ConnectionPhase.READY
 
-                BackHandler(
-                    enabled = showProfileSettings ||
-                        showChatInfoForJid != null ||
-                        activeChatJid != null ||
-                        (showConnectionPage && isPairedOrHasSession)
-                ) {
-                    when {
-                        showProfileSettings -> showProfileSettings = false
-                        showChatInfoForJid != null -> showChatInfoForJid = null
-                        activeChatJid != null -> {
-                            activeChatJid = null
-                            activeChatHighlightMsgId = null
-                            activeChatOpenSearch = false
-                        }
-                        showConnectionPage && isPairedOrHasSession -> showConnectionPage = false
-                    }
-                }
-
                 LaunchedEffect(currentTab) {
                     if (currentTab == MainTab.CALLS) {
                         callController.reconcileActiveCalls()
@@ -211,6 +193,28 @@ class MainActivity : ComponentActivity() {
                     callMinimized = false
                 }
                 val overlayCall = incomingCall ?: selectedActiveCall?.takeIf { !callMinimized }
+
+                BackHandler(
+                    enabled = (overlayCall != null && incomingCall == null) ||
+                        showProfileSettings ||
+                        showChatInfoForJid != null ||
+                        activeChatJid != null ||
+                        (showConnectionPage && isPairedOrHasSession) ||
+                        currentTab != MainTab.CHATS
+                ) {
+                    when {
+                        overlayCall != null && incomingCall == null -> callMinimized = true
+                        showProfileSettings -> showProfileSettings = false
+                        showChatInfoForJid != null -> showChatInfoForJid = null
+                        activeChatJid != null -> {
+                            activeChatJid = null
+                            activeChatHighlightMsgId = null
+                            activeChatOpenSearch = false
+                        }
+                        showConnectionPage && isPairedOrHasSession -> showConnectionPage = false
+                        currentTab != MainTab.CHATS -> currentTab = MainTab.CHATS
+                    }
+                }
 
                 val rootKey = when {
                     !isPairedOrHasSession || showConnectionPage -> "connect"

@@ -42,6 +42,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Build
 import androidx.compose.material.icons.rounded.Call
 import androidx.compose.material.icons.rounded.ChatBubbleOutline
+import androidx.compose.material.icons.rounded.ChevronRight
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Contacts
 import androidx.compose.material.icons.rounded.DonutLarge
@@ -77,6 +78,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.scale
 import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.graphicsLayer
@@ -595,10 +597,26 @@ fun WaBottomBar(
     currentTab: MainTab,
     onSelectTab: (MainTab) -> Unit,
 ) {
-    Column(modifier = Modifier.fillMaxWidth()) {
-        HorizontalDivider(color = WaColors.Divider, thickness = 0.5.dp)
+    val topSpecular = Brush.horizontalGradient(
+        listOf(
+            Color.White.copy(alpha = 0.06f),
+            WaColors.Primary.copy(alpha = 0.28f),
+            Color.White.copy(alpha = 0.06f),
+        )
+    )
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .background(WaColors.NavbarBackground.copy(alpha = 0.92f)),
+    ) {
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(0.6.dp)
+                .background(topSpecular),
+        )
         NavigationBar(
-            containerColor = WaColors.NavbarBackground,
+            containerColor = Color.Transparent,
             tonalElevation = 0.dp,
         ) {
             MainTab.entries.forEach { tab ->
@@ -820,5 +838,81 @@ fun formatDateDividerLabel(epochSec: Long): String {
         msgDay == today -> "Today"
         msgDay == yesterday -> "Yesterday"
         else -> FMT_DATE_DIV.get()?.format(Date(epochSec * 1000L)).orEmpty()
+    }
+}
+
+@Composable
+fun WaFlatMenuRow(
+    icon: ImageVector,
+    title: String,
+    subtitle: String,
+    modifier: Modifier = Modifier,
+    iconTint: Color = WaColors.Primary,
+    iconBg: Color = WaColors.Surface,
+    badgeText: String = "",
+    onClick: () -> Unit,
+) {
+    Row(
+        modifier = modifier
+            .fillMaxWidth()
+            .heightIn(min = 66.dp)
+            .clickable(onClick = onClick)
+            .padding(horizontal = WaDimens.ScreenHorizontal, vertical = 10.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(14.dp),
+    ) {
+        Surface(
+            color = iconBg,
+            shape = RoundedCornerShape(12.dp),
+            border = BorderStroke(0.6.dp, Color.White.copy(alpha = 0.08f)),
+            modifier = Modifier.size(42.dp),
+        ) {
+            Box(contentAlignment = Alignment.Center) {
+                Icon(
+                    imageVector = icon,
+                    contentDescription = null,
+                    tint = iconTint,
+                    modifier = Modifier.size(21.dp),
+                )
+            }
+        }
+        Column(
+            modifier = Modifier.weight(1f),
+            verticalArrangement = Arrangement.spacedBy(2.dp),
+        ) {
+            Text(
+                text = title,
+                style = MaterialTheme.typography.titleMedium,
+                color = WaColors.TextPrimary,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+            Text(
+                text = subtitle,
+                style = MaterialTheme.typography.bodySmall,
+                color = WaColors.TextSecondary,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
+        if (badgeText.isNotBlank()) {
+            Surface(
+                color = WaColors.Primary.copy(alpha = 0.14f),
+                shape = RoundedCornerShape(WaShapes.PillRadius),
+            ) {
+                Text(
+                    text = badgeText,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = WaColors.Primary,
+                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
+                )
+            }
+        }
+        Icon(
+            imageVector = Icons.Rounded.ChevronRight,
+            contentDescription = null,
+            tint = WaColors.TextMuted,
+            modifier = Modifier.size(20.dp),
+        )
     }
 }

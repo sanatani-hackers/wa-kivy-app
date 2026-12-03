@@ -8,21 +8,26 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.IntrinsicSize
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -39,19 +44,15 @@ import androidx.compose.material.icons.rounded.QrCode2
 import androidx.compose.material.icons.rounded.Restore
 import androidx.compose.material.icons.rounded.Stop
 import androidx.compose.material.icons.rounded.Sync
-import androidx.compose.material3.Card
-import androidx.compose.material3.CardDefaults
+import androidx.compose.material.icons.rounded.Terminal
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
-import androidx.compose.material3.Tab
-import androidx.compose.material3.TabRow
-import androidx.compose.material3.TabRowDefaults.SecondaryIndicator
-import androidx.compose.material3.TabRowDefaults.tabIndicatorOffset
 import androidx.compose.material3.Text
 import androidx.compose.material3.VerticalDivider
 import androidx.compose.runtime.Composable
@@ -86,18 +87,17 @@ import kt.sanatani.wapower.core.GhostConfig
 import kt.sanatani.wapower.core.SyncState
 import kt.sanatani.wapower.core.WaUiState
 import kt.sanatani.wapower.ui.components.WaAnimatedSection
+import kt.sanatani.wapower.ui.components.WaFilterChip
+import kt.sanatani.wapower.ui.components.WaFlatMenuRow
 import kt.sanatani.wapower.ui.components.WaLabeledInput
 import kt.sanatani.wapower.ui.components.WaPrimaryButton
 import kt.sanatani.wapower.ui.components.WaPulseDot
-import kt.sanatani.wapower.ui.components.WaSearchBar
 import kt.sanatani.wapower.ui.components.WaSecondaryButton
-import kt.sanatani.wapower.ui.components.WaSectionCard
-import kt.sanatani.wapower.ui.components.WaSwitchRow
-import kt.sanatani.wapower.ui.components.waTextFieldColors
 import kt.sanatani.wapower.ui.theme.WaColors
 import kt.sanatani.wapower.ui.theme.WaDimens
 import kt.sanatani.wapower.ui.theme.WaShapes
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun ConnectScreen(
     state: WaUiState,
@@ -113,6 +113,7 @@ fun ConnectScreen(
     var phoneInput by rememberSaveable { mutableStateOf("") }
     var restoreBusy by remember { mutableStateOf(false) }
     var restoreNote by remember { mutableStateOf("") }
+    var showLogsSheet by remember { mutableStateOf(false) }
     val clipboard = LocalClipboardManager.current
     val scope = rememberCoroutineScope()
 
@@ -130,6 +131,10 @@ fun ConnectScreen(
         }
     }
 
+    val isRunning = state.phase != ConnectionPhase.STOPPED &&
+        state.phase != ConnectionPhase.LOGGED_OUT &&
+        state.phase != ConnectionPhase.ERROR
+
     Scaffold(
         containerColor = WaColors.Background,
         contentWindowInsets = WindowInsets.safeDrawing,
@@ -140,106 +145,317 @@ fun ConnectScreen(
                 .padding(innerPadding)
                 .imePadding()
                 .verticalScroll(rememberScrollState())
-                .padding(horizontal = WaDimens.ScreenHorizontal, vertical = 14.dp),
-            verticalArrangement = Arrangement.spacedBy(WaDimens.SectionGap),
+                .padding(horizontal = WaDimens.ScreenHorizontal, vertical = 18.dp),
+            verticalArrangement = Arrangement.spacedBy(18.dp),
         ) {
-            HeaderBanner(state = state)
-
-            StatusCard(
-                state = state,
-                canRestore = onImportBackup != null,
-                restoreBusy = restoreBusy,
-                restoreNote = restoreNote,
-                onStartConnect = onStartConnect,
-                onStopConnect = onStopConnect,
-                onLogoutReset = onLogoutReset,
-                onRestoreBackup = {
-                    runCatching {
-                        restoreLauncher.launch(
-                            arrayOf(
-                                "application/zip",
-                                "application/x-zip-compressed",
-                                "application/octet-stream",
-                                "*/*",
-                            )
-                        )
-                    }.onFailure {
-                        runCatching { restoreLauncher.launch(arrayOf("*/*")) }
-                    }
-                },
-            )
-
-            if (state.phase != ConnectionPhase.CONNECTED && state.phase != ConnectionPhase.READY) {
-                PairingCard(
-                    state = state,
-                    selectedTab = selectedTab,
-                    onSelectTab = { selectedTab = it },
-                    phoneInput = phoneInput,
-                    onPhoneInputChange = { phoneInput = it },
-                    onRequestPairCode = onRequestPairCode,
-                    onCopyCode = { clipboard.setText(AnnotatedString(it)) },
-                )
-            }
-
-            SyncAndGhostPanel(
-                state = state,
-                onUpdateGhost = onUpdateGhost,
-                onResyncContacts = onResyncContacts,
-            )
-
-            EngineLogPanel(logs = state.logs)
-        }
-    }
-}
-
-@Composable
-private fun HeaderBanner(state: WaUiState) {
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .padding(vertical = 4.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.SpaceBetween,
-    ) {
-        Row(
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(12.dp),
-        ) {
-            Box(
-                modifier = Modifier
-                    .size(40.dp)
-                    .clip(RoundedCornerShape(WaShapes.InputRadius))
-                    .background(WaColors.SurfaceElevated),
-                contentAlignment = Alignment.Center,
+            // Hero Centered WhatsApp Linked Companion Identity
+            Column(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(8.dp),
             ) {
-                Icon(
-                    imageVector = Icons.Rounded.Bolt,
-                    contentDescription = null,
-                    tint = WaColors.Primary,
-                    modifier = Modifier.size(20.dp),
-                )
+                Surface(
+                    color = WaColors.Surface,
+                    shape = CircleShape,
+                    border = BorderStroke(1.dp, WaColors.Primary.copy(alpha = 0.4f)),
+                    modifier = Modifier.size(64.dp),
+                ) {
+                    Box(contentAlignment = Alignment.Center) {
+                        Icon(Icons.Rounded.Bolt, contentDescription = null, tint = WaColors.Primary, modifier = Modifier.size(30.dp))
+                    }
+                }
+                Text("WA power", style = MaterialTheme.typography.headlineMedium, color = WaColors.TextPrimary)
+                StatusSignalPill(phase = state.phase, nativeVersion = state.nativeVersion)
             }
-            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                Text(
-                    text = "WA power",
-                    style = MaterialTheme.typography.headlineMedium,
-                    color = WaColors.TextPrimary,
-                )
-                Text(
-                    text = "Core ${state.nativeVersion.ifBlank { "initializing" }}",
-                    style = MaterialTheme.typography.labelMedium,
-                    color = WaColors.TextMuted,
+
+            // Clean Session Status Surface
+            Surface(
+                color = WaColors.Surface,
+                shape = RoundedCornerShape(WaShapes.CardRadius),
+                border = BorderStroke(0.6.dp, androidx.compose.ui.graphics.Color.White.copy(alpha = 0.07f)),
+                modifier = Modifier.fillMaxWidth(),
+            ) {
+                Column(
+                    modifier = Modifier.padding(16.dp),
+                    verticalArrangement = Arrangement.spacedBy(12.dp),
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                    ) {
+                        Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                            Text(
+                                text = when {
+                                    state.selfJid != null -> state.pushName?.takeIf { it.isNotBlank() } ?: state.selfJid
+                                    state.storedDevices.isNotEmpty() -> "Linked Companion Session"
+                                    else -> "Ready to link your WhatsApp"
+                                },
+                                style = MaterialTheme.typography.titleMedium,
+                                color = WaColors.TextPrimary,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                            val subline = state.selfJid ?: state.storedDevices.firstOrNull()?.jid ?: "Uses official multi-device companion bridge"
+                            Text(subline, style = MaterialTheme.typography.labelMedium, color = WaColors.TextSecondary, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        }
+                        if (state.phase == ConnectionPhase.CONNECTED || state.phase == ConnectionPhase.READY) {
+                            Icon(Icons.Rounded.CheckCircle, contentDescription = null, tint = WaColors.Primary, modifier = Modifier.size(22.dp))
+                        }
+                    }
+
+                    if (!state.lastError.isNullOrBlank()) {
+                        Text(state.lastError, style = MaterialTheme.typography.bodyMedium, color = WaColors.Danger)
+                    }
+
+                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(WaDimens.RowGap)) {
+                        if (!isRunning) {
+                            WaPrimaryButton(
+                                text = if (state.storedDevices.isNotEmpty()) "Connect" else "Start Link",
+                                icon = Icons.Rounded.PlayArrow,
+                                enabled = !restoreBusy,
+                                modifier = Modifier.weight(1f),
+                                onClick = { onStartConnect(false) },
+                            )
+                        } else {
+                            WaSecondaryButton(
+                                text = "Stop",
+                                icon = Icons.Rounded.Stop,
+                                iconTint = WaColors.TextSecondary,
+                                modifier = Modifier.weight(1f),
+                                onClick = onStopConnect,
+                            )
+                        }
+
+                        if (state.storedDevices.isNotEmpty() || state.selfJid != null) {
+                            WaSecondaryButton(
+                                text = "Unlink",
+                                icon = Icons.Rounded.LinkOff,
+                                iconTint = WaColors.Danger,
+                                textColor = WaColors.Danger,
+                                borderColor = WaColors.Danger.copy(alpha = 0.45f),
+                                enabled = !restoreBusy,
+                                modifier = Modifier.weight(1f),
+                                onClick = onLogoutReset,
+                            )
+                        }
+                    }
+
+                    if (onImportBackup != null && !isRunning) {
+                        WaSecondaryButton(
+                            text = "Restore session ZIP backup",
+                            icon = Icons.Rounded.Restore,
+                            loading = restoreBusy,
+                            enabled = !restoreBusy,
+                            modifier = Modifier.fillMaxWidth(),
+                            onClick = {
+                                runCatching {
+                                    restoreLauncher.launch(arrayOf("application/zip", "application/x-zip-compressed", "*/*"))
+                                }.onFailure {
+                                    runCatching { restoreLauncher.launch(arrayOf("*/*")) }
+                                }
+                            },
+                        )
+                    }
+
+                    WaAnimatedSection(visible = restoreNote.isNotBlank()) {
+                        val isError = restoreNote.startsWith("Restore failed:") || restoreNote.contains("No paired device", ignoreCase = true)
+                        Text(restoreNote, style = MaterialTheme.typography.bodyMedium, color = if (isError) WaColors.Danger else WaColors.PrimaryLight)
+                    }
+                }
+            }
+
+            // Sleek Pairing Card (Only when unpaired/connecting)
+            if (state.phase != ConnectionPhase.CONNECTED && state.phase != ConnectionPhase.READY) {
+                Surface(
+                    color = WaColors.Surface,
+                    shape = RoundedCornerShape(WaShapes.CardRadius),
+                    border = BorderStroke(0.6.dp, WaColors.Primary.copy(alpha = 0.25f)),
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Column(
+                        modifier = Modifier.padding(16.dp),
+                        verticalArrangement = Arrangement.spacedBy(14.dp),
+                    ) {
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            WaFilterChip(label = "8-Digit Code", selected = selectedTab == 0, onClick = { selectedTab = 0 })
+                            WaFilterChip(label = "QR Code", selected = selectedTab == 1, onClick = { selectedTab = 1 })
+                        }
+
+                        if (selectedTab == 0) {
+                            Text(
+                                text = "Enter phone with country code (no '+')",
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = WaColors.TextSecondary,
+                            )
+                            WaLabeledInput(
+                                value = phoneInput,
+                                onValueChange = { phoneInput = it },
+                                label = "WhatsApp number",
+                                placeholder = "919876543210",
+                                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Phone),
+                            )
+                            WaPrimaryButton(
+                                text = if (state.pairingBusy) "Requesting..." else "Get pairing code",
+                                icon = Icons.Rounded.PhoneAndroid,
+                                loading = state.pairingBusy,
+                                enabled = !state.pairingBusy,
+                                modifier = Modifier.fillMaxWidth(),
+                                onClick = { onRequestPairCode(phoneInput) },
+                            )
+                            if (!state.pairingError.isNullOrBlank()) {
+                                Text(state.pairingError, style = MaterialTheme.typography.bodyMedium, color = WaColors.Danger)
+                            }
+                            if (!state.pairingCode.isNullOrBlank()) {
+                                Surface(
+                                    color = WaColors.InputBackground,
+                                    shape = RoundedCornerShape(WaShapes.InputRadius),
+                                    modifier = Modifier.fillMaxWidth(),
+                                ) {
+                                    Row(
+                                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.SpaceBetween,
+                                    ) {
+                                        Column {
+                                            Text("WhatsApp -> Linked devices", style = MaterialTheme.typography.labelSmall, color = WaColors.TextSecondary)
+                                            Text(
+                                                text = state.pairingCode,
+                                                style = TextStyle(fontFamily = FontFamily.Monospace, fontWeight = FontWeight.SemiBold, fontSize = 24.sp, letterSpacing = 2.sp),
+                                                color = WaColors.PrimaryLight,
+                                            )
+                                        }
+                                        IconButton(onClick = { clipboard.setText(AnnotatedString(state.pairingCode)) }) {
+                                            Icon(Icons.Rounded.ContentCopy, contentDescription = "Copy pairing code", tint = WaColors.Primary)
+                                        }
+                                    }
+                                }
+                            }
+                        } else {
+                            val qrBitmap by produceState<Bitmap?>(initialValue = null, state.qrCode) {
+                                value = state.qrCode?.let { generateQrBitmap(it) }
+                            }
+                            Box(modifier = Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
+                                if (qrBitmap != null) {
+                                    Box(
+                                        modifier = Modifier
+                                            .size(220.dp)
+                                            .clip(RoundedCornerShape(16.dp))
+                                            .background(androidx.compose.ui.graphics.Color.White)
+                                            .padding(12.dp),
+                                    ) {
+                                        Image(bitmap = qrBitmap!!.asImageBitmap(), contentDescription = "WhatsApp QR code", modifier = Modifier.fillMaxSize())
+                                    }
+                                } else {
+                                    Surface(
+                                        color = WaColors.InputBackground,
+                                        shape = RoundedCornerShape(16.dp),
+                                        modifier = Modifier.size(220.dp),
+                                    ) {
+                                        Column(
+                                            modifier = Modifier.fillMaxSize(),
+                                            horizontalAlignment = Alignment.CenterHorizontally,
+                                            verticalArrangement = Arrangement.Center,
+                                        ) {
+                                            Icon(Icons.Rounded.QrCode2, contentDescription = null, tint = WaColors.TextMuted, modifier = Modifier.size(36.dp))
+                                            Spacer(Modifier.height(8.dp))
+                                            Text(
+                                                text = if (state.phase == ConnectionPhase.CONNECTING) "Generating QR..." else "Tap Start Link to pair",
+                                                style = MaterialTheme.typography.bodyMedium,
+                                                color = WaColors.TextSecondary,
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            // Compact Telemetry Counters
+            Surface(
+                color = WaColors.Surface,
+                shape = RoundedCornerShape(WaShapes.CardRadius),
+                modifier = Modifier.fillMaxWidth(),
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(IntrinsicSize.Min)
+                        .padding(vertical = 14.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    TelemetryCell(label = "Chats", value = state.chatCount, highlight = true, modifier = Modifier.weight(1f))
+                    VerticalDivider(modifier = Modifier.fillMaxHeight(), color = WaColors.Divider)
+                    TelemetryCell(label = "Messages", value = state.messageCount, highlight = false, modifier = Modifier.weight(1f))
+                    VerticalDivider(modifier = Modifier.fillMaxHeight(), color = WaColors.Divider)
+                    TelemetryCell(label = "Contacts", value = state.contactCount, highlight = false, modifier = Modifier.weight(1f))
+                }
+            }
+
+            // Flat Action Rows for Sync & Diagnostics Sheet
+            Column(modifier = Modifier.fillMaxWidth()) {
+                if (state.syncState == SyncState.READY) {
+                    WaFlatMenuRow(
+                        icon = Icons.Rounded.Sync,
+                        title = "Resync contacts & chats",
+                        subtitle = "Sync status: Synchronized",
+                        onClick = onResyncContacts,
+                    )
+                }
+                WaFlatMenuRow(
+                    icon = Icons.Rounded.Terminal,
+                    title = "Engine diagnostics log",
+                    subtitle = if (state.logs.isEmpty()) "No events recorded yet" else state.logs.last(),
+                    badgeText = state.logs.size.toString(),
+                    iconTint = WaColors.TextSecondary,
+                    onClick = { showLogsSheet = true },
                 )
             }
         }
-        StatusSignal(phase = state.phase)
+    }
+
+    if (showLogsSheet) {
+        ModalBottomSheet(
+            onDismissRequest = { showLogsSheet = false },
+            containerColor = WaColors.Surface,
+            contentColor = WaColors.TextPrimary,
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = WaDimens.ScreenHorizontal)
+                    .padding(bottom = 24.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                Text("Engine Log", style = MaterialTheme.typography.titleLarge, color = WaColors.TextPrimary)
+                HorizontalDivider(color = WaColors.Divider)
+                if (state.logs.isEmpty()) {
+                    Text("No events recorded yet", style = MaterialTheme.typography.bodyMedium, color = WaColors.TextMuted)
+                } else {
+                    LazyColumn(
+                        modifier = Modifier.heightIn(max = 380.dp),
+                        contentPadding = PaddingValues(bottom = 12.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        itemsIndexed(
+                            items = state.logs.asReversed(),
+                            key = { idx, _ -> "log_$idx" },
+                        ) { _, line ->
+                            Text(line, style = MaterialTheme.typography.labelMedium, color = WaColors.TextSecondary)
+                        }
+                    }
+                }
+            }
+        }
     }
 }
 
 @Composable
-private fun StatusSignal(phase: ConnectionPhase) {
+private fun StatusSignalPill(phase: ConnectionPhase, nativeVersion: String) {
     val (label, color) = when (phase) {
-        ConnectionPhase.STOPPED -> "Idle" to WaColors.TextMuted
+        ConnectionPhase.STOPPED -> "Stopped" to WaColors.TextMuted
         ConnectionPhase.CONNECTING -> "Connecting" to WaColors.Warning
         ConnectionPhase.AWAITING_PAIRING -> "Waiting for link" to WaColors.Info
         ConnectionPhase.CONNECTED -> "Connected" to WaColors.Success
@@ -247,432 +463,31 @@ private fun StatusSignal(phase: ConnectionPhase) {
         ConnectionPhase.LOGGED_OUT -> "Logged out" to WaColors.Danger
         ConnectionPhase.ERROR -> "Error" to WaColors.Danger
     }
-    Row(
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(8.dp),
+    Surface(
+        color = WaColors.Surface,
+        shape = RoundedCornerShape(WaShapes.PillRadius),
+        border = BorderStroke(0.6.dp, color.copy(alpha = 0.35f)),
     ) {
-        WaPulseDot(
-            active = phase == ConnectionPhase.READY ||
-                phase == ConnectionPhase.CONNECTED ||
-                phase == ConnectionPhase.CONNECTING ||
-                phase == ConnectionPhase.AWAITING_PAIRING,
-            activeColor = color,
-            inactiveColor = color,
-            size = 7.dp,
-        )
-        Text(
-            text = label,
-            style = MaterialTheme.typography.labelMedium,
-            color = WaColors.TextSecondary,
-        )
-    }
-}
-
-@Composable
-private fun StatusCard(
-    state: WaUiState,
-    canRestore: Boolean,
-    restoreBusy: Boolean,
-    restoreNote: String,
-    onStartConnect: (Boolean) -> Unit,
-    onStopConnect: () -> Unit,
-    onLogoutReset: () -> Unit,
-    onRestoreBackup: () -> Unit,
-) {
-    val isRunning = state.phase != ConnectionPhase.STOPPED &&
-        state.phase != ConnectionPhase.LOGGED_OUT &&
-        state.phase != ConnectionPhase.ERROR
-
-    Card(
-        colors = CardDefaults.cardColors(containerColor = WaColors.CardBackground),
-        shape = RoundedCornerShape(WaShapes.CardRadius),
-    ) {
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(WaDimens.CardPadding),
-            verticalArrangement = Arrangement.spacedBy(12.dp),
-        ) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween,
-            ) {
-                Column(
-                    modifier = Modifier.weight(1f),
-                    verticalArrangement = Arrangement.spacedBy(4.dp),
-                ) {
-                    Text(
-                        text = when {
-                            state.selfJid != null ->
-                                state.pushName?.takeIf { it.isNotBlank() } ?: state.selfJid
-                            state.storedDevices.isNotEmpty() ->
-                                "Saved session"
-                            else -> "No linked device"
-                        },
-                        style = MaterialTheme.typography.titleMedium,
-                        color = WaColors.TextPrimary,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                    val subline = state.selfJid ?: state.storedDevices.firstOrNull()?.jid
-                    if (subline != null) {
-                        Text(
-                            text = subline,
-                            style = MaterialTheme.typography.labelMedium,
-                            color = WaColors.TextSecondary,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                        )
-                    }
-                    if (!state.lastError.isNullOrBlank()) {
-                        Text(
-                            text = state.lastError,
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = WaColors.Danger,
-                        )
-                    }
-                }
-                if (state.phase == ConnectionPhase.CONNECTED || state.phase == ConnectionPhase.READY) {
-                    Icon(
-                        imageVector = Icons.Rounded.CheckCircle,
-                        contentDescription = null,
-                        tint = WaColors.Primary,
-                        modifier = Modifier.size(20.dp),
-                    )
-                }
-            }
-
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(WaDimens.RowGap),
-            ) {
-                if (!isRunning) {
-                    WaPrimaryButton(
-                        text = if (state.storedDevices.isNotEmpty()) "Reconnect" else "Connect",
-                        icon = Icons.Rounded.PlayArrow,
-                        enabled = !restoreBusy,
-                        modifier = Modifier.weight(1f),
-                        onClick = { onStartConnect(false) },
-                    )
-                } else {
-                    WaSecondaryButton(
-                        text = "Disconnect",
-                        icon = Icons.Rounded.Stop,
-                        iconTint = WaColors.TextSecondary,
-                        modifier = Modifier.weight(1f),
-                        onClick = onStopConnect,
-                    )
-                }
-
-                if (state.storedDevices.isNotEmpty() || state.selfJid != null) {
-                    WaSecondaryButton(
-                        text = "Unlink",
-                        icon = Icons.Rounded.LinkOff,
-                        iconTint = WaColors.Danger,
-                        textColor = WaColors.Danger,
-                        borderColor = WaColors.Danger.copy(alpha = 0.45f),
-                        enabled = !restoreBusy,
-                        modifier = Modifier.weight(1f),
-                        onClick = onLogoutReset,
-                    )
-                }
-            }
-
-            if (canRestore && !isRunning) {
-                WaSecondaryButton(
-                    text = "Restore from backup",
-                    icon = Icons.Rounded.Restore,
-                    loading = restoreBusy,
-                    enabled = !restoreBusy,
-                    modifier = Modifier.fillMaxWidth(),
-                    onClick = onRestoreBackup,
-                )
-            }
-
-            WaAnimatedSection(visible = restoreNote.isNotBlank()) {
-                val isError = restoreNote.startsWith("Restore failed:") ||
-                    restoreNote.contains("No paired device", ignoreCase = true)
-                Text(
-                    text = restoreNote,
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = if (isError) WaColors.Danger else WaColors.PrimaryLight,
-                )
-            }
-        }
-    }
-}
-
-@Composable
-private fun PairingCard(
-    state: WaUiState,
-    selectedTab: Int,
-    onSelectTab: (Int) -> Unit,
-    phoneInput: String,
-    onPhoneInputChange: (String) -> Unit,
-    onRequestPairCode: (String) -> Unit,
-    onCopyCode: (String) -> Unit,
-) {
-    Card(
-        colors = CardDefaults.cardColors(containerColor = WaColors.CardBackground),
-        shape = RoundedCornerShape(WaShapes.CardRadius),
-    ) {
-        Column(modifier = Modifier.fillMaxWidth()) {
-            TabRow(
-                selectedTabIndex = selectedTab,
-                containerColor = WaColors.BackgroundSecondary,
-                contentColor = WaColors.Primary,
-                indicator = { tabPositions ->
-                    SecondaryIndicator(
-                        modifier = Modifier.tabIndicatorOffset(tabPositions[selectedTab]),
-                        color = WaColors.Primary,
-                    )
-                },
-                divider = { HorizontalDivider(color = WaColors.Divider) },
-            ) {
-                Tab(
-                    selected = selectedTab == 0,
-                    onClick = { onSelectTab(0) },
-                    selectedContentColor = WaColors.Primary,
-                    unselectedContentColor = WaColors.TextSecondary,
-                    text = { Text("Phone code") },
-                    icon = { Icon(Icons.Rounded.PhoneAndroid, contentDescription = null, modifier = Modifier.size(18.dp)) },
-                )
-                Tab(
-                    selected = selectedTab == 1,
-                    onClick = { onSelectTab(1) },
-                    selectedContentColor = WaColors.Primary,
-                    unselectedContentColor = WaColors.TextSecondary,
-                    text = { Text("QR link") },
-                    icon = { Icon(Icons.Rounded.QrCode2, contentDescription = null, modifier = Modifier.size(18.dp)) },
-                )
-            }
-
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(WaDimens.CardPadding),
-                verticalArrangement = Arrangement.spacedBy(12.dp),
-            ) {
-                if (selectedTab == 0) {
-                    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                        Text(
-                            text = "Link with 8-digit pairing code",
-                            style = MaterialTheme.typography.titleMedium,
-                            color = WaColors.TextPrimary,
-                        )
-                        Text(
-                            text = "Include country code without '+' (e.g. 919876543210)",
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = WaColors.TextSecondary,
-                        )
-                    }
-
-                    WaLabeledInput(
-                        value = phoneInput,
-                        onValueChange = onPhoneInputChange,
-                        label = "WhatsApp number",
-                        placeholder = "919876543210",
-                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Phone),
-                    )
-
-                    WaPrimaryButton(
-                        text = if (state.pairingBusy) "Requesting code" else "Get pairing code",
-                        loading = state.pairingBusy,
-                        enabled = !state.pairingBusy,
-                        modifier = Modifier.fillMaxWidth(),
-                        onClick = { onRequestPairCode(phoneInput) },
-                    )
-
-                    if (!state.pairingError.isNullOrBlank()) {
-                        Text(
-                            text = state.pairingError,
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = WaColors.Danger,
-                        )
-                    }
-
-                    if (!state.pairingCode.isNullOrBlank()) {
-                        Surface(
-                            color = WaColors.InputBackground,
-                            shape = RoundedCornerShape(WaShapes.InputRadius),
-                            modifier = Modifier.fillMaxWidth(),
-                        ) {
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(horizontal = 16.dp, vertical = 12.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.SpaceBetween,
-                            ) {
-                                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                                    Text(
-                                        text = "Enter in WhatsApp -> Linked devices",
-                                        style = MaterialTheme.typography.bodyMedium,
-                                        color = WaColors.TextSecondary,
-                                    )
-                                    Text(
-                                        text = state.pairingCode,
-                                        style = TextStyle(
-                                            fontFamily = FontFamily.Monospace,
-                                            fontWeight = FontWeight.SemiBold,
-                                            fontSize = 24.sp,
-                                            letterSpacing = 2.sp,
-                                            fontFeatureSettings = "tnum",
-                                        ),
-                                        color = WaColors.PrimaryLight,
-                                    )
-                                }
-                                IconButton(onClick = { onCopyCode(state.pairingCode) }) {
-                                    Icon(
-                                        Icons.Rounded.ContentCopy,
-                                        contentDescription = "Copy pairing code",
-                                        tint = WaColors.TextSecondary,
-                                        modifier = Modifier.size(18.dp),
-                                    )
-                                }
-                            }
-                        }
-                    }
-                } else {
-                    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                        Text(
-                            text = "Link with QR code",
-                            style = MaterialTheme.typography.titleMedium,
-                            color = WaColors.TextPrimary,
-                        )
-                        Text(
-                            text = "Scan from WhatsApp -> Linked devices -> Link a device",
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = WaColors.TextSecondary,
-                        )
-                    }
-
-                    val qrBitmap by produceState<Bitmap?>(initialValue = null, state.qrCode) {
-                        value = state.qrCode?.let { generateQrBitmap(it) }
-                    }
-
-                    Box(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(vertical = 4.dp),
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        if (qrBitmap != null) {
-                            Box(
-                                modifier = Modifier
-                                    .size(224.dp)
-                                    .clip(RoundedCornerShape(WaShapes.InputRadius))
-                                    .background(androidx.compose.ui.graphics.Color.White)
-                                    .padding(12.dp),
-                                contentAlignment = Alignment.Center,
-                            ) {
-                                Image(
-                                    bitmap = qrBitmap!!.asImageBitmap(),
-                                    contentDescription = "WhatsApp QR code",
-                                    modifier = Modifier.fillMaxSize(),
-                                )
-                            }
-                        } else {
-                            Box(
-                                modifier = Modifier
-                                    .size(224.dp)
-                                    .clip(RoundedCornerShape(WaShapes.InputRadius))
-                                    .background(WaColors.InputBackground),
-                                contentAlignment = Alignment.Center,
-                            ) {
-                                Column(
-                                    horizontalAlignment = Alignment.CenterHorizontally,
-                                    verticalArrangement = Arrangement.spacedBy(8.dp),
-                                ) {
-                                    Icon(
-                                        Icons.Rounded.QrCode2,
-                                        contentDescription = null,
-                                        tint = WaColors.TextMuted,
-                                        modifier = Modifier.size(32.dp),
-                                    )
-                                    Text(
-                                        text = if (state.phase == ConnectionPhase.CONNECTING) {
-                                            "Generating QR"
-                                        } else {
-                                            "Connect to generate QR"
-                                        },
-                                        style = MaterialTheme.typography.bodyMedium,
-                                        color = WaColors.TextSecondary,
-                                    )
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-        }
-    }
-}
-
-@Composable
-private fun SyncAndGhostPanel(
-    state: WaUiState,
-    onUpdateGhost: ((GhostConfig) -> GhostConfig) -> Unit,
-    onResyncContacts: () -> Unit,
-) {
-    val syncLabel = when (state.syncState) {
-        SyncState.STOPPED -> "Idle"
-        SyncState.CONNECTING -> "Connecting"
-        SyncState.WS_CONNECTED -> "Socket connected"
-        SyncState.SYNCING_OFFLINE -> "Syncing history"
-        SyncState.READY -> "Synchronized"
-    }
-
-    WaSectionCard(title = "Session store & sync", icon = Icons.Rounded.Sync) {
         Row(
-            modifier = Modifier.fillMaxWidth(),
+            modifier = Modifier.padding(horizontal = 12.dp, vertical = 5.dp),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.SpaceBetween,
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
-            Text(
-                text = syncLabel,
-                style = MaterialTheme.typography.labelMedium,
-                color = if (state.syncState == SyncState.READY) WaColors.Primary else WaColors.TextSecondary,
+            WaPulseDot(
+                active = phase == ConnectionPhase.READY ||
+                    phase == ConnectionPhase.CONNECTED ||
+                    phase == ConnectionPhase.CONNECTING ||
+                    phase == ConnectionPhase.AWAITING_PAIRING,
+                activeColor = color,
+                inactiveColor = color,
+                size = 7.dp,
             )
-            if (state.syncState == SyncState.READY) {
-                WaSecondaryButton(
-                    text = "Resync",
-                    icon = Icons.Rounded.Sync,
-                    iconTint = WaColors.TextSecondary,
-                    compact = true,
-                    onClick = onResyncContacts,
-                )
-            }
+            Text(
+                text = if (nativeVersion.isNotBlank()) "$label • Core $nativeVersion" else label,
+                style = MaterialTheme.typography.labelMedium,
+                color = WaColors.TextSecondary,
+            )
         }
-
-        Surface(
-            color = WaColors.InputBackground,
-            shape = RoundedCornerShape(WaShapes.InputRadius),
-            modifier = Modifier.fillMaxWidth(),
-        ) {
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(IntrinsicSize.Min)
-                    .padding(vertical = 12.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                TelemetryCell(label = "Chats", value = state.chatCount, highlight = true, modifier = Modifier.weight(1f))
-                VerticalDivider(modifier = Modifier.fillMaxHeight(), color = WaColors.Divider)
-                TelemetryCell(label = "Messages", value = state.messageCount, highlight = false, modifier = Modifier.weight(1f))
-                VerticalDivider(modifier = Modifier.fillMaxHeight(), color = WaColors.Divider)
-                TelemetryCell(label = "Contacts", value = state.contactCount, highlight = false, modifier = Modifier.weight(1f))
-            }
-        }
-
-        HorizontalDivider(color = WaColors.Divider)
-
-        Text(
-            text = "Stealth & official WhatsApp privacy are consolidated in Profile & Settings.",
-            style = MaterialTheme.typography.bodyMedium,
-            color = WaColors.TextSecondary,
-        )
     }
 }
 
@@ -690,42 +505,10 @@ private fun TelemetryCell(
     ) {
         Text(
             text = value.toString(),
-            style = TextStyle(
-                fontFamily = FontFamily.Monospace,
-                fontWeight = FontWeight.Medium,
-                fontSize = 18.sp,
-                fontFeatureSettings = "tnum",
-            ),
+            style = TextStyle(fontFamily = FontFamily.Monospace, fontWeight = FontWeight.Medium, fontSize = 18.sp),
             color = if (highlight) WaColors.Primary else WaColors.TextPrimary,
         )
-        Text(
-            text = label,
-            style = MaterialTheme.typography.bodyMedium,
-            color = WaColors.TextSecondary,
-        )
-    }
-}
-
-@Composable
-private fun EngineLogPanel(logs: List<String>) {
-    WaSectionCard(title = "Engine log") {
-        if (logs.isEmpty()) {
-            Text(
-                text = "No events recorded yet",
-                style = MaterialTheme.typography.labelMedium,
-                color = WaColors.TextMuted,
-            )
-        } else {
-            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                logs.takeLast(12).forEach { line ->
-                    Text(
-                        text = line,
-                        style = MaterialTheme.typography.labelMedium,
-                        color = WaColors.TextSecondary,
-                    )
-                }
-            }
-        }
+        Text(text = label, style = MaterialTheme.typography.bodyMedium, color = WaColors.TextSecondary)
     }
 }
 

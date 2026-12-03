@@ -198,8 +198,12 @@ fun ChatsScreen(
     var viewingStatus by remember { mutableStateOf<Pair<MessageEntity, String>?>(null) }
     var downloadingStatusIds by remember { mutableStateOf<Set<String>>(emptySet()) }
 
-    BackHandler(enabled = selectedChatJids.isNotEmpty()) {
-        selectedChatJids = emptySet()
+    BackHandler(enabled = selectedChatJids.isNotEmpty() || query.isNotBlank() || filter != ChatFilter.ALL) {
+        when {
+            selectedChatJids.isNotEmpty() -> selectedChatJids = emptySet()
+            query.isNotBlank() -> query = ""
+            filter != ChatFilter.ALL -> filter = ChatFilter.ALL
+        }
     }
 
     val contactsByJid = remember(contacts) { contacts.associateBy { it.jid } }
