@@ -92,9 +92,12 @@ import kt.sanatani.wapower.core.WaDisplayFormatter
 import kt.sanatani.wapower.db.CallLogEntity
 import kt.sanatani.wapower.db.ContactEntity
 import kt.sanatani.wapower.db.normalizeJid
+import kt.sanatani.wapower.ui.components.LocalBottomOverlayPadding
 import kt.sanatani.wapower.ui.components.WaAnimatedSection
 import kt.sanatani.wapower.ui.components.WaAvatar
 import kt.sanatani.wapower.ui.components.WaFilterChip
+import kt.sanatani.wapower.ui.components.WaGlassCard
+import kt.sanatani.wapower.ui.components.WaGlassStyle
 import kt.sanatani.wapower.ui.components.WaPrimaryButton
 import kt.sanatani.wapower.ui.components.WaProfileHeaderAction
 import kt.sanatani.wapower.ui.components.WaPulseDot
@@ -102,7 +105,9 @@ import kt.sanatani.wapower.ui.components.WaSearchBar
 import kt.sanatani.wapower.ui.components.WaSecondaryButton
 import kt.sanatani.wapower.ui.components.WaSectionCard
 import kt.sanatani.wapower.ui.components.WaSwitchRow
+import kt.sanatani.wapower.ui.components.WaTabHeader
 import kt.sanatani.wapower.ui.components.formatShortTime
+import kt.sanatani.wapower.ui.components.waGlass
 import kt.sanatani.wapower.ui.theme.WaColors
 import kt.sanatani.wapower.ui.theme.WaDimens
 import kt.sanatani.wapower.ui.theme.WaShapes
@@ -214,67 +219,47 @@ fun CallsScreen(
         }
     }
 
+    val bottomClearance = LocalBottomOverlayPadding.current
     Box(
-        modifier = Modifier
-            .fillMaxSize()
-            .background(WaColors.Background),
+        modifier = Modifier.fillMaxSize(),
     ) {
         Column(modifier = Modifier.fillMaxSize()) {
-            // WhatsApp Calls Top Header
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .heightIn(min = WaDimens.HeaderHeight)
-                    .padding(start = WaDimens.ScreenHorizontal, end = 6.dp, top = 8.dp, bottom = 4.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween,
+            WaTabHeader(
+                title = "Calls",
+                subtitle = if (deck.activeCalls.isNotEmpty()) {
+                    "${deck.activeCalls.size} live call • tap YouTube icon for stream"
+                } else {
+                    "${callHistory.size} recent calls"
+                },
             ) {
-                Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                    Text(
-                        text = "Calls",
-                        style = MaterialTheme.typography.headlineMedium,
-                        color = WaColors.TextPrimary,
-                    )
-                    Text(
-                        text = if (deck.activeCalls.isNotEmpty()) {
-                            "${deck.activeCalls.size} live call • tap YouTube icon for stream"
-                        } else {
-                            "${callHistory.size} recent calls"
-                        },
-                        style = MaterialTheme.typography.labelMedium,
-                        color = if (deck.activeCalls.isNotEmpty()) WaColors.Primary else WaColors.TextSecondary,
+                IconButton(
+                    onClick = { showStreamSheet = true },
+                    modifier = Modifier.size(44.dp),
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.MusicNote,
+                        contentDescription = "YouTube stream deck",
+                        tint = if (deck.queue.isNotEmpty() || selectedCall?.audioState == "playing") WaColors.Primary else WaColors.TextPrimary,
                     )
                 }
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    IconButton(
-                        onClick = { showStreamSheet = true },
-                        modifier = Modifier.size(44.dp),
-                    ) {
-                        Icon(
-                            imageVector = Icons.Rounded.MusicNote,
-                            contentDescription = "YouTube stream deck",
-                            tint = if (deck.queue.isNotEmpty() || selectedCall?.audioState == "playing") WaColors.Primary else WaColors.TextPrimary,
-                        )
-                    }
-                    IconButton(
-                        onClick = {
-                            searchOpen = !searchOpen
-                            if (!searchOpen) searchQuery = ""
-                        },
-                        modifier = Modifier.size(44.dp),
-                    ) {
-                        Icon(
-                            imageVector = if (searchOpen) Icons.Rounded.Close else Icons.Rounded.Search,
-                            contentDescription = "Search calls",
-                            tint = WaColors.TextPrimary,
-                        )
-                    }
-                    WaProfileHeaderAction(
-                        displayName = selfName,
-                        avatarPath = selfAvatar,
-                        onClick = onOpenProfileSettings,
+                IconButton(
+                    onClick = {
+                        searchOpen = !searchOpen
+                        if (!searchOpen) searchQuery = ""
+                    },
+                    modifier = Modifier.size(44.dp),
+                ) {
+                    Icon(
+                        imageVector = if (searchOpen) Icons.Rounded.Close else Icons.Rounded.Search,
+                        contentDescription = "Search calls",
+                        tint = WaColors.TextPrimary,
                     )
                 }
+                WaProfileHeaderAction(
+                    displayName = selfName,
+                    avatarPath = selfAvatar,
+                    onClick = onOpenProfileSettings,
+                )
             }
 
             WaAnimatedSection(visible = searchOpen) {
@@ -305,16 +290,19 @@ fun CallsScreen(
 
             LazyColumn(
                 modifier = Modifier.fillMaxSize(),
-                contentPadding = PaddingValues(bottom = 96.dp),
+                contentPadding = PaddingValues(bottom = bottomClearance + 88.dp),
             ) {
                 if (deck.statusNote.isNotBlank()) {
                     item(key = "status_note") {
-                        Surface(
+                        Box(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .padding(horizontal = WaDimens.ScreenHorizontal, vertical = 6.dp),
-                            color = WaColors.SurfaceElevated,
-                            shape = RoundedCornerShape(WaShapes.InputRadius),
+                                .padding(horizontal = WaDimens.ScreenHorizontal, vertical = 6.dp)
+                                .waGlass(
+                                    shape = RoundedCornerShape(WaShapes.InputRadius),
+                                    style = WaGlassStyle.ELEVATED,
+                                    accentGlow = true,
+                                ),
                         ) {
                             Text(
                                 text = deck.statusNote,
@@ -479,7 +467,7 @@ fun CallsScreen(
             elevation = FloatingActionButtonDefaults.elevation(defaultElevation = 4.dp),
             modifier = Modifier
                 .align(Alignment.BottomEnd)
-                .padding(16.dp)
+                .padding(end = 16.dp, bottom = bottomClearance + 14.dp)
                 .size(56.dp),
         ) {
             Icon(Icons.Rounded.AddIcCall, contentDescription = "New call", modifier = Modifier.size(24.dp))
@@ -490,7 +478,7 @@ fun CallsScreen(
     if (showNewCallSheet) {
         ModalBottomSheet(
             onDismissRequest = { showNewCallSheet = false },
-            containerColor = WaColors.Surface,
+            containerColor = WaColors.GlassSheet,
             contentColor = WaColors.TextPrimary,
         ) {
             Column(
@@ -594,7 +582,7 @@ fun CallsScreen(
     if (showStreamSheet) {
         ModalBottomSheet(
             onDismissRequest = { showStreamSheet = false },
-            containerColor = WaColors.Surface,
+            containerColor = WaColors.GlassSheet,
             contentColor = WaColors.TextPrimary,
         ) {
             LazyColumn(
@@ -774,16 +762,14 @@ private fun ActiveCallCard(
     onToggleSpeaker: () -> Unit,
     onFlipCamera: () -> Unit,
 ) {
-    Surface(
-        color = WaColors.SurfaceElevated.copy(alpha = 0.94f),
-        shape = RoundedCornerShape(WaShapes.CardRadius),
-        border = BorderStroke(0.8.dp, WaColors.Primary.copy(alpha = 0.35f)),
+    WaGlassCard(
+        style = WaGlassStyle.GOLD,
+        accentGlow = true,
+        contentPadding = PaddingValues(14.dp),
         modifier = modifier.fillMaxWidth(),
     ) {
         Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(14.dp),
+            modifier = Modifier.fillMaxWidth(),
             verticalArrangement = Arrangement.spacedBy(10.dp),
         ) {
             Row(

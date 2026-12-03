@@ -24,6 +24,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.ReplyAll
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.Backup
@@ -32,7 +33,6 @@ import androidx.compose.material.icons.rounded.Delete
 import androidx.compose.material.icons.rounded.Folder
 import androidx.compose.material.icons.rounded.NotificationsActive
 import androidx.compose.material.icons.rounded.PhoneInTalk
-import androidx.compose.material.icons.rounded.ReplyAll
 import androidx.compose.material.icons.rounded.Restore
 import androidx.compose.material.icons.rounded.Schedule
 import androidx.compose.material.icons.rounded.Shield
@@ -72,15 +72,19 @@ import kt.sanatani.wapower.features.CallGuardConfig
 import kt.sanatani.wapower.features.CallGuardMode
 import kt.sanatani.wapower.features.PowerToolsState
 import kt.sanatani.wapower.features.ReminderItem
+import kt.sanatani.wapower.ui.components.LocalBottomOverlayPadding
 import kt.sanatani.wapower.ui.components.WaAnimatedSection
 import kt.sanatani.wapower.ui.components.WaFilterChip
 import kt.sanatani.wapower.ui.components.WaFlatMenuRow
+import kt.sanatani.wapower.ui.components.WaGlassCard
+import kt.sanatani.wapower.ui.components.WaGlassStyle
 import kt.sanatani.wapower.ui.components.WaLabeledInput
 import kt.sanatani.wapower.ui.components.WaPrimaryButton
 import kt.sanatani.wapower.ui.components.WaProfileHeaderAction
 import kt.sanatani.wapower.ui.components.WaSearchBar
 import kt.sanatani.wapower.ui.components.WaSecondaryButton
 import kt.sanatani.wapower.ui.components.WaSwitchRow
+import kt.sanatani.wapower.ui.components.WaTabHeader
 import kt.sanatani.wapower.ui.components.formatShortTime
 import kt.sanatani.wapower.ui.theme.WaColors
 import kt.sanatani.wapower.ui.theme.WaDimens
@@ -176,27 +180,12 @@ fun ToolsScreen(
     }
 
     Column(
-        modifier = Modifier
-            .fillMaxSize()
-            .background(WaColors.Background),
+        modifier = Modifier.fillMaxSize(),
     ) {
-        // WhatsApp-clean Tools Header
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .heightIn(min = WaDimens.HeaderHeight)
-                .padding(start = WaDimens.ScreenHorizontal, end = 6.dp, top = 8.dp, bottom = 6.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.SpaceBetween,
+        WaTabHeader(
+            title = "Tools",
+            subtitle = "Vault, File Manager, AI & automation",
         ) {
-            Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                Text("Tools", style = MaterialTheme.typography.headlineMedium, color = WaColors.TextPrimary)
-                Text(
-                    text = "Vault, File Manager, AI & automation",
-                    style = MaterialTheme.typography.labelMedium,
-                    color = WaColors.TextSecondary,
-                )
-            }
             WaProfileHeaderAction(
                 displayName = selfName,
                 avatarPath = selfAvatar,
@@ -204,21 +193,21 @@ fun ToolsScreen(
             )
         }
 
+        val bottomClearance = LocalBottomOverlayPadding.current
         LazyColumn(
             modifier = Modifier.fillMaxSize(),
-            contentPadding = PaddingValues(bottom = 28.dp),
+            contentPadding = PaddingValues(top = 6.dp, bottom = bottomClearance + 20.dp),
         ) {
-            // 1. Sleek Protection Quick Toggles Strip
+            // 1. Frosted Protection Quick Toggles Strip
             item(key = "quick_shields") {
-                Surface(
-                    color = WaColors.Surface,
-                    shape = RoundedCornerShape(WaShapes.CardRadius),
-                    border = BorderStroke(0.6.dp, Color.White.copy(alpha = 0.06f)),
+                WaGlassCard(
+                    style = WaGlassStyle.ELEVATED,
+                    accentGlow = powerState.anti.antiDeleteEnabled || powerState.anti.antiViewOnceEnabled,
+                    contentPadding = PaddingValues(horizontal = 14.dp, vertical = 10.dp),
                     modifier = Modifier
                         .fillMaxWidth()
                         .padding(horizontal = WaDimens.ScreenHorizontal, vertical = 8.dp),
                 ) {
-                    Column(modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp)) {
                         WaSwitchRow(
                             title = "Anti-delete & edits",
                             subtitle = "Preserve deleted/edited originals ($antiDeleteCount caught)",
@@ -239,7 +228,6 @@ fun ToolsScreen(
                             checked = powerState.anti.antiViewOnceEnabled,
                             onCheckedChange = { v -> onUpdateAnti { it.copy(antiViewOnceEnabled = v) } },
                         )
-                    }
                 }
             }
 
@@ -282,7 +270,7 @@ fun ToolsScreen(
             }
             item(key = "row_responder") {
                 WaFlatMenuRow(
-                    icon = Icons.Rounded.ReplyAll,
+                    icon = Icons.AutoMirrored.Rounded.ReplyAll,
                     title = "Auto-Responder & !commands",
                     subtitle = "${powerState.responder.rules.size} keyword rule(s) • commands ${if (powerState.responder.commandsEnabled) "active" else "off"}",
                     iconTint = WaColors.Success,
@@ -316,7 +304,7 @@ fun ToolsScreen(
     activeSheet?.let { kind ->
         ModalBottomSheet(
             onDismissRequest = { activeSheet = null },
-            containerColor = WaColors.Surface,
+            containerColor = WaColors.GlassSheet,
             contentColor = WaColors.TextPrimary,
         ) {
             Column(

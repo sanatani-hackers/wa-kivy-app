@@ -25,14 +25,20 @@ import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.WindowInsetsSides
 import androidx.compose.foundation.layout.defaultMinSize
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
@@ -80,6 +86,7 @@ import androidx.compose.ui.draw.scale
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.RectangleShape
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -166,7 +173,15 @@ fun WaTabHeader(
     subtitle: String,
     trailing: @Composable RowScope.() -> Unit = {},
 ) {
-    Column(modifier = Modifier.fillMaxWidth()) {
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .background(
+                Brush.verticalGradient(
+                    listOf(WaColors.GlassChromeTop, WaColors.GlassChromeBottom.copy(alpha = 0.86f))
+                )
+            ),
+    ) {
         Row(
             modifier = Modifier
                 .fillMaxWidth()
@@ -200,7 +215,16 @@ fun WaTabHeader(
                 content = trailing,
             )
         }
-        HorizontalDivider(color = WaColors.Divider, thickness = 1.dp)
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(0.6.dp)
+                .background(
+                    Brush.horizontalGradient(
+                        listOf(Color.Transparent, WaColors.GlassHighlightEdge, Color.Transparent)
+                    )
+                ),
+        )
     }
 }
 
@@ -213,18 +237,14 @@ fun WaSectionCard(
     accentBorder: Boolean = false,
     content: @Composable ColumnScope.() -> Unit,
 ) {
-    Card(
+    WaGlassCard(
         modifier = modifier.fillMaxWidth(),
-        colors = CardDefaults.cardColors(
-            containerColor = if (elevated) WaColors.SurfaceElevated else WaColors.CardBackground,
-        ),
-        border = if (accentBorder) BorderStroke(WaShapes.BorderWidth, WaColors.Primary.copy(alpha = 0.45f)) else null,
-        shape = RoundedCornerShape(WaShapes.CardRadius),
+        style = if (elevated) WaGlassStyle.ELEVATED else WaGlassStyle.CARD,
+        accentGlow = accentBorder,
+        contentPadding = PaddingValues(WaDimens.CardPadding),
     ) {
         Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(WaDimens.CardPadding),
+            modifier = Modifier.fillMaxWidth(),
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
             Row(
@@ -317,9 +337,14 @@ fun WaSecondaryButton(
     }
     val isSemanticAccent = borderColor != WaColors.CardBorder && borderColor != Color.Transparent
     val container = when {
-        textColor == WaColors.Danger -> WaColors.Danger.copy(alpha = 0.14f)
-        isSemanticAccent -> borderColor.copy(alpha = 0.14f)
-        else -> WaColors.InputBackground
+        textColor == WaColors.Danger -> WaColors.Danger.copy(alpha = 0.16f)
+        isSemanticAccent -> borderColor.copy(alpha = 0.16f)
+        else -> WaColors.GlassInput
+    }
+    val appliedBorder = when {
+        textColor == WaColors.Danger -> BorderStroke(0.8.dp, WaColors.Danger.copy(alpha = 0.42f))
+        isSemanticAccent -> BorderStroke(0.8.dp, borderColor.copy(alpha = 0.45f))
+        else -> BorderStroke(0.75.dp, WaColors.GlassHighlightEdge.copy(alpha = 0.16f))
     }
     Button(
         onClick = onClick,
@@ -329,10 +354,10 @@ fun WaSecondaryButton(
         colors = ButtonDefaults.buttonColors(
             containerColor = container,
             contentColor = textColor,
-            disabledContainerColor = WaColors.InputBackground.copy(alpha = 0.6f),
+            disabledContainerColor = WaColors.GlassInput.copy(alpha = 0.5f),
             disabledContentColor = WaColors.TextMuted,
         ),
-        border = if (isSemanticAccent) BorderStroke(WaShapes.BorderWidth, borderColor.copy(alpha = 0.4f)) else null,
+        border = appliedBorder,
         shape = RoundedCornerShape(WaShapes.ButtonRadius),
     ) {
         if (loading) {
@@ -375,9 +400,12 @@ fun WaSearchBar(
 
     Surface(
         modifier = modifier.heightIn(min = height),
-        color = WaColors.InputBackground,
+        color = WaColors.GlassInput,
         shape = shape,
-        border = if (focused) BorderStroke(WaShapes.BorderWidth, WaColors.Primary.copy(alpha = 0.7f)) else null,
+        border = BorderStroke(
+            width = if (focused) WaShapes.BorderWidth else 0.75.dp,
+            color = if (focused) WaColors.Primary.copy(alpha = 0.75f) else WaColors.GlassHighlightEdge.copy(alpha = 0.16f),
+        ),
     ) {
         Row(
             modifier = Modifier
@@ -466,9 +494,12 @@ fun WaLabeledInput(
             modifier = Modifier
                 .fillMaxWidth()
                 .heightIn(min = WaDimens.ButtonHeight),
-            color = WaColors.InputBackground,
+            color = WaColors.GlassInput,
             shape = RoundedCornerShape(WaShapes.InputRadius),
-            border = if (focused) BorderStroke(WaShapes.BorderWidth, WaColors.Primary.copy(alpha = 0.7f)) else null,
+            border = BorderStroke(
+                width = if (focused) WaShapes.BorderWidth else 0.75.dp,
+                color = if (focused) WaColors.Primary.copy(alpha = 0.75f) else WaColors.GlassHighlightEdge.copy(alpha = 0.15f),
+            ),
         ) {
             Row(
                 modifier = Modifier
@@ -538,12 +569,19 @@ fun WaFilterChip(
         },
         shape = RoundedCornerShape(WaShapes.PillRadius),
         colors = FilterChipDefaults.filterChipColors(
-            selectedContainerColor = activeColor.copy(alpha = 0.16f),
-            selectedLabelColor = activeColor,
-            containerColor = WaColors.InputBackground,
+            selectedContainerColor = activeColor.copy(alpha = 0.20f),
+            selectedLabelColor = if (accentDanger) WaColors.Danger else WaColors.PrimaryLight,
+            containerColor = WaColors.GlassInput,
             labelColor = WaColors.TextSecondary,
         ),
-        border = null,
+        border = FilterChipDefaults.filterChipBorder(
+            enabled = true,
+            selected = selected,
+            borderColor = WaColors.GlassHighlightEdge.copy(alpha = 0.14f),
+            selectedBorderColor = activeColor.copy(alpha = 0.45f),
+            borderWidth = 0.7.dp,
+            selectedBorderWidth = 0.85.dp,
+        ),
     )
 }
 
@@ -597,58 +635,108 @@ fun WaBottomBar(
     currentTab: MainTab,
     onSelectTab: (MainTab) -> Unit,
 ) {
+    val dockShape = RoundedCornerShape(28.dp)
     val topSpecular = Brush.horizontalGradient(
         listOf(
-            Color.White.copy(alpha = 0.06f),
-            WaColors.Primary.copy(alpha = 0.28f),
-            Color.White.copy(alpha = 0.06f),
+            Color.Transparent,
+            Color.White.copy(alpha = 0.16f),
+            WaColors.Primary.copy(alpha = 0.42f),
+            Color.White.copy(alpha = 0.16f),
+            Color.Transparent,
         )
     )
-    Column(
+    Box(
         modifier = Modifier
             .fillMaxWidth()
-            .background(WaColors.NavbarBackground.copy(alpha = 0.92f)),
+            .background(
+                Brush.verticalGradient(
+                    listOf(Color.Transparent, Color(0xCC000000))
+                )
+            )
+            .windowInsetsPadding(
+                WindowInsets.safeDrawing.only(WindowInsetsSides.Bottom + WindowInsetsSides.Horizontal)
+            )
+            .padding(horizontal = 12.dp, vertical = 10.dp),
     ) {
-        Box(
+        Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .height(0.6.dp)
-                .background(topSpecular),
-        )
-        NavigationBar(
-            containerColor = Color.Transparent,
-            tonalElevation = 0.dp,
+                .waGlass(
+                    shape = dockShape,
+                    style = WaGlassStyle.CHROME,
+                    accentGlow = true,
+                    borderWidth = 0.85.dp,
+                ),
         ) {
-            MainTab.entries.forEach { tab ->
-                val selected = tab == currentTab
-                NavigationBarItem(
-                    selected = selected,
-                    alwaysShowLabel = true,
-                    onClick = { onSelectTab(tab) },
-                    icon = {
-                        Icon(
-                            imageVector = tab.icon,
-                            contentDescription = tab.label,
-                            modifier = Modifier.size(if (selected) 22.dp else 20.dp),
-                        )
-                    },
-                    label = {
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(0.8.dp)
+                    .background(topSpecular),
+            )
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(66.dp)
+                    .padding(horizontal = 6.dp, vertical = 5.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                MainTab.entries.forEach { tab ->
+                    val selected = tab == currentTab
+                    val tint = if (selected) WaColors.NavbarSelected else WaColors.NavbarUnselected
+                    Column(
+                        modifier = Modifier
+                            .weight(1f)
+                            .fillMaxHeight()
+                            .clip(RoundedCornerShape(22.dp))
+                            .clickable { onSelectTab(tab) },
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.Center,
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(16.dp))
+                                .then(
+                                    if (selected) {
+                                        Modifier
+                                            .background(
+                                                Brush.verticalGradient(
+                                                    listOf(
+                                                        WaColors.Primary.copy(alpha = 0.26f),
+                                                        WaColors.Primary.copy(alpha = 0.10f),
+                                                    )
+                                                )
+                                            )
+                                            .border(
+                                                width = 0.7.dp,
+                                                color = WaColors.Primary.copy(alpha = 0.48f),
+                                                shape = RoundedCornerShape(16.dp),
+                                            )
+                                    } else {
+                                        Modifier
+                                    }
+                                )
+                                .padding(horizontal = 14.dp, vertical = 4.dp),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Icon(
+                                imageVector = tab.icon,
+                                contentDescription = tab.label,
+                                tint = tint,
+                                modifier = Modifier.size(if (selected) 21.dp else 19.dp),
+                            )
+                        }
+                        Spacer(Modifier.height(2.dp))
                         Text(
                             text = tab.label,
+                            color = tint,
                             fontSize = 11.sp,
                             fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
                             maxLines = 1,
                             softWrap = false,
                         )
-                    },
-                    colors = NavigationBarItemDefaults.colors(
-                        selectedIconColor = WaColors.NavbarSelected,
-                        selectedTextColor = WaColors.NavbarSelected,
-                        unselectedIconColor = WaColors.NavbarUnselected,
-                        unselectedTextColor = WaColors.NavbarUnselected,
-                        indicatorColor = WaColors.Primary.copy(alpha = 0.16f),
-                    ),
-                )
+                    }
+                }
             }
         }
     }
@@ -861,20 +949,22 @@ fun WaFlatMenuRow(
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(14.dp),
     ) {
-        Surface(
-            color = iconBg,
-            shape = RoundedCornerShape(12.dp),
-            border = BorderStroke(0.6.dp, Color.White.copy(alpha = 0.08f)),
-            modifier = Modifier.size(42.dp),
-        ) {
-            Box(contentAlignment = Alignment.Center) {
-                Icon(
-                    imageVector = icon,
-                    contentDescription = null,
-                    tint = iconTint,
-                    modifier = Modifier.size(21.dp),
+        Box(
+            modifier = Modifier
+                .size(42.dp)
+                .waGlass(
+                    shape = RoundedCornerShape(12.dp),
+                    style = WaGlassStyle.ELEVATED,
                 )
-            }
+                .background(iconBg.copy(alpha = 0.35f)),
+            contentAlignment = Alignment.Center,
+        ) {
+            Icon(
+                imageVector = icon,
+                contentDescription = null,
+                tint = iconTint,
+                modifier = Modifier.size(21.dp),
+            )
         }
         Column(
             modifier = Modifier.weight(1f),
@@ -897,13 +987,14 @@ fun WaFlatMenuRow(
         }
         if (badgeText.isNotBlank()) {
             Surface(
-                color = WaColors.Primary.copy(alpha = 0.14f),
+                color = WaColors.Primary.copy(alpha = 0.16f),
                 shape = RoundedCornerShape(WaShapes.PillRadius),
+                border = BorderStroke(0.6.dp, WaColors.Primary.copy(alpha = 0.36f)),
             ) {
                 Text(
                     text = badgeText,
                     style = MaterialTheme.typography.labelSmall,
-                    color = WaColors.Primary,
+                    color = WaColors.PrimaryLight,
                     modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
                 )
             }

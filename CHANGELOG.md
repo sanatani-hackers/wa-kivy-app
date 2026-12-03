@@ -2,6 +2,19 @@
 
 All notable changes to **WA power** (`kt.sanatani.wapower`) are documented here following [VERSIONING.md](../VERSIONING.md).
 
+## [0.12.0] - 2026-12-03 (versionCode 13)
+### Changed
+- **Obsidian Crystal Glassmorphism Design System (`Theme.kt`, `WaGlass.kt`, `WaCommonUi.kt`):**
+  - Added translucent Obsidian & Warm Gold frosted glass tokens (`GlassTop`, `GlassBottom`, `GlassChromeTop`, `GlassGoldTop`, `GlassHighlightEdge`, `GlassGoldEdge`, `GlassSheet`) preserving `>= 4.5:1` WCAG contrast (`TextMuted` calibrated to `#7D8390`) on AMOLED `#000000`.
+  - Created GPU-cached `WaAmbientBackdrop` (`Modifier.drawWithCache` warm gold & slate radial depth orbs), `Modifier.waGlass(...)` (translucent frosted fill gradient + diagonal specular bevel rim), and `WaGlassCard` (with top specular light reflection sheen).
+  - Upgraded `WaTabHeader`, `WaSectionCard`, `WaSearchBar`, `WaLabeledInput`, `WaFilterChip`, `WaSecondaryButton`, and `WaFlatMenuRow` icon tiles to refractive frosted obsidian glass.
+  - Replaced opaque boxed `WaBottomBar` with a floating frosted obsidian glass capsule dock (`RoundedCornerShape(28.dp)`) with gold specular top edge + frosted active indicator pill, allowing scrolling `LazyColumn` feeds across Chats, Updates, Contacts, Calls, and Tools to glide smoothly underneath the floating dock via `LocalBottomOverlayPadding`.
+- **Full-App Glassmorphic Screen Pass (`MainActivity`, `ConnectScreen`, `ChatsScreen`, `UpdatesScreen`, `ContactsScreen`, `CallsScreen`, `ToolsScreen`, `ChatDetailScreen`, `ActiveCallOverlay`, `ProfileAndSettingsScreen`, `ContactAndGroupInfoScreen`, `MediaViewerAndSheets`, `ChatDetailSheets`):**
+  - **`ChatDetailScreen`:** Added translucent `WaAmbientBackdrop`, frosted obsidian top header + pinned message glass banner, crystal bevel-rimmed outgoing/incoming bubbles, floating glass date divider pill, frosted composer pill, and scroll-behind `LazyColumn` insets.
+  - **`ActiveCallOverlay` & `CallsScreen`:** Added API 31+ blurred caller avatar ambient backdrop (`Modifier.blur`) with gradient scrim fallback for API 26–30, floating frosted glass bottom call control dock & mixer drawer, and frosted gold `ActiveCallCard` / minimized call banner.
+  - Unified all `ModalBottomSheet` containers onto `WaColors.GlassSheet` across every screen.
+- **Compiler Warning Fix:** Replaced deprecated `Icons.Rounded.ReplyAll` with `Icons.AutoMirrored.Rounded.ReplyAll` in `ToolsScreen.kt`.
+
 ## [0.11.0] - 2026-12-03 (versionCode 12)
 ### Changed
 - **Complete Remaining-Screen UI Overhaul + Frosted Obsidian Chrome (`CallsScreen`, `ToolsScreen`, `ContactsScreen`, `ConnectScreen`, `WaCommonUi`):**

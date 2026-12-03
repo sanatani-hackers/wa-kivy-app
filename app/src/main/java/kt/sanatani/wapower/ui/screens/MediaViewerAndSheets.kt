@@ -127,7 +127,7 @@ internal fun AttachmentPickerSheet(
 ) {
     ModalBottomSheet(
         onDismissRequest = onDismiss,
-        containerColor = WaColors.Surface,
+        containerColor = WaColors.GlassSheet,
         contentColor = WaColors.TextPrimary,
     ) {
         Column(
@@ -411,7 +411,7 @@ internal fun ContactSharePickerSheet(
 
     ModalBottomSheet(
         onDismissRequest = onDismiss,
-        containerColor = WaColors.Surface,
+        containerColor = WaColors.GlassSheet,
         contentColor = WaColors.TextPrimary,
     ) {
         Column(

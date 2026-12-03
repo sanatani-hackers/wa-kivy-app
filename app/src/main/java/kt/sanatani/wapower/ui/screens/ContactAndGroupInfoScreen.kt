@@ -79,6 +79,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
@@ -106,6 +107,7 @@ import kt.sanatani.wapower.db.ContactEntity
 import kt.sanatani.wapower.db.MessageEntity
 import kt.sanatani.wapower.db.ProfileHistoryEntity
 import kt.sanatani.wapower.db.normalizeJid
+import kt.sanatani.wapower.ui.components.WaAmbientBackdrop
 import kt.sanatani.wapower.ui.components.WaAvatar
 import kt.sanatani.wapower.ui.components.WaFilterChip
 import kt.sanatani.wapower.ui.components.WaSearchBar
@@ -234,14 +236,17 @@ fun ContactAndGroupInfoScreen(
     val isMuted = mutedUntilSec > nowSec
     val ephemeralSec = groupInfo?.ephemeralSec ?: (chatRow?.chat?.ephemeralDurationSec ?: 0L)
 
+    WaAmbientBackdrop(warmAlpha = 0.08f, coolAlpha = 0.05f) {
     Scaffold(
-        containerColor = WaColors.Background,
+        containerColor = Color.Transparent,
         contentWindowInsets = WindowInsets(0, 0, 0, 0),
         topBar = {
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .background(WaColors.BackgroundSecondary)
+                    .background(
+                        Brush.verticalGradient(listOf(WaColors.GlassChromeTop, WaColors.GlassChromeBottom.copy(alpha = 0.88f)))
+                    )
                     .windowInsetsPadding(
                         WindowInsets.safeDrawing.only(WindowInsetsSides.Top + WindowInsetsSides.Horizontal)
                     ),
@@ -989,7 +994,7 @@ fun ContactAndGroupInfoScreen(
     if (showMuteSheet) {
         ModalBottomSheet(
             onDismissRequest = { showMuteSheet = false },
-            containerColor = WaColors.Surface,
+            containerColor = WaColors.GlassSheet,
             contentColor = WaColors.TextPrimary,
         ) {
             Column(
@@ -1020,7 +1025,7 @@ fun ContactAndGroupInfoScreen(
     if (showDisappearingSheet) {
         ModalBottomSheet(
             onDismissRequest = { showDisappearingSheet = false },
-            containerColor = WaColors.Surface,
+            containerColor = WaColors.GlassSheet,
             contentColor = WaColors.TextPrimary,
         ) {
             Column(
@@ -1050,7 +1055,7 @@ fun ContactAndGroupInfoScreen(
     if (showStarredSheet) {
         ModalBottomSheet(
             onDismissRequest = { showStarredSheet = false },
-            containerColor = WaColors.Surface,
+            containerColor = WaColors.GlassSheet,
             contentColor = WaColors.TextPrimary,
         ) {
             Column(
@@ -1112,7 +1117,7 @@ fun ContactAndGroupInfoScreen(
     if (showHistorySheet) {
         ModalBottomSheet(
             onDismissRequest = { showHistorySheet = false },
-            containerColor = WaColors.Surface,
+            containerColor = WaColors.GlassSheet,
             contentColor = WaColors.TextPrimary,
         ) {
             Column(
@@ -1158,7 +1163,7 @@ fun ContactAndGroupInfoScreen(
         val canManage = groupInfo?.iAmAdmin == true
         ModalBottomSheet(
             onDismissRequest = { selectedParticipant = null },
-            containerColor = WaColors.Surface,
+            containerColor = WaColors.GlassSheet,
             contentColor = WaColors.TextPrimary,
         ) {
             Column(
@@ -1216,7 +1221,7 @@ fun ContactAndGroupInfoScreen(
         }
         ModalBottomSheet(
             onDismissRequest = { showAddParticipantSheet = false },
-            containerColor = WaColors.Surface,
+            containerColor = WaColors.GlassSheet,
             contentColor = WaColors.TextPrimary,
         ) {
             Column(
@@ -1426,6 +1431,7 @@ fun ContactAndGroupInfoScreen(
             onNotice = { statusNotice = it },
             onDismiss = { viewerInitialMsg = null },
         )
+    }
     }
 }
 

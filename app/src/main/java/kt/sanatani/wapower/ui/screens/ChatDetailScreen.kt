@@ -34,6 +34,8 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.WindowInsetsSides
+import androidx.compose.foundation.layout.calculateEndPadding
+import androidx.compose.foundation.layout.calculateStartPadding
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -125,6 +127,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.graphicsLayer
@@ -134,6 +137,7 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontStyle
@@ -167,14 +171,17 @@ import kt.sanatani.wapower.db.ContactEntity
 import kt.sanatani.wapower.db.MessageEntity
 import kt.sanatani.wapower.db.ScheduledMessageEntity
 import kt.sanatani.wapower.db.normalizeJid
+import kt.sanatani.wapower.ui.components.WaAmbientBackdrop
 import kt.sanatani.wapower.ui.components.WaAnimatedSection
 import kt.sanatani.wapower.ui.components.WaAvatar
 import kt.sanatani.wapower.ui.components.WaFilterChip
+import kt.sanatani.wapower.ui.components.WaGlassStyle
 import kt.sanatani.wapower.ui.components.WaMarkdown
 import kt.sanatani.wapower.ui.components.dayBucketKey
 import kt.sanatani.wapower.ui.components.formatDateDividerLabel
 import kt.sanatani.wapower.ui.components.formatMessageTime
 import kt.sanatani.wapower.ui.components.formatShortTime
+import kt.sanatani.wapower.ui.components.waGlass
 import kt.sanatani.wapower.ui.theme.WaColors
 import kt.sanatani.wapower.ui.theme.WaDimens
 import kt.sanatani.wapower.ui.theme.WaShapes
@@ -489,14 +496,17 @@ fun ChatDetailScreen(
         else -> WaDisplayFormatter.formatPhoneDisplay(chatJid)
     }
 
+    WaAmbientBackdrop(warmAlpha = 0.08f, coolAlpha = 0.05f) {
     Scaffold(
-        containerColor = WaColors.Background,
+        containerColor = Color.Transparent,
         contentWindowInsets = WindowInsets(0, 0, 0, 0),
         topBar = {
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .background(WaColors.BackgroundSecondary)
+                    .background(
+                        Brush.verticalGradient(listOf(WaColors.GlassChromeTop, WaColors.GlassChromeBottom.copy(alpha = 0.88f)))
+                    )
                     .windowInsetsPadding(
                         WindowInsets.safeDrawing.only(WindowInsetsSides.Top + WindowInsetsSides.Horizontal)
                     ),
@@ -798,13 +808,20 @@ fun ChatDetailScreen(
                         }
                     }
                 }
-                HorizontalDivider(color = WaColors.Divider)
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(0.6.dp)
+                        .background(
+                            Brush.horizontalGradient(listOf(Color.Transparent, WaColors.GlassHighlightEdge, Color.Transparent))
+                        ),
+                )
                 WaAnimatedSection(visible = pinnedInfo != null) {
                     pinnedInfo?.let { pin ->
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .background(WaColors.Surface)
+                                .waGlass(shape = androidx.compose.ui.graphics.RectangleShape, style = WaGlassStyle.CARD, accentGlow = true)
                                 .clickable { flashHighlightId = pin.msgId }
                                 .padding(horizontal = 14.dp, vertical = 8.dp),
                             verticalAlignment = Alignment.CenterVertically,
@@ -850,7 +867,9 @@ fun ChatDetailScreen(
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .background(WaColors.Background)
+                    .background(
+                        Brush.verticalGradient(listOf(Color.Transparent, WaColors.GlassChromeBottom))
+                    )
                     .windowInsetsPadding(
                         WindowInsets.safeDrawing.only(WindowInsetsSides.Bottom + WindowInsetsSides.Horizontal)
                     )
@@ -1199,12 +1218,15 @@ fun ChatDetailScreen(
                         verticalAlignment = Alignment.Bottom,
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
                     ) {
-                        Surface(
-                            color = WaColors.InputBackground,
-                            shape = RoundedCornerShape(WaShapes.PillRadius),
+                        Box(
                             modifier = Modifier
                                 .weight(1f)
-                                .heightIn(min = WaDimens.ButtonHeight, max = 128.dp),
+                                .heightIn(min = WaDimens.ButtonHeight, max = 128.dp)
+                                .waGlass(
+                                    shape = RoundedCornerShape(WaShapes.PillRadius),
+                                    style = WaGlassStyle.ELEVATED,
+                                    accentGlow = inputText.isNotEmpty() || editingMsg != null,
+                                ),
                         ) {
                             if (recordingState == RecordingUiState.HOLDING) {
                                 Row(
@@ -1530,16 +1552,20 @@ fun ChatDetailScreen(
             }
         },
     ) { innerPadding ->
+        val chatLayoutDir = LocalLayoutDirection.current
         Box(
-            modifier = Modifier
-                .fillMaxSize()
-                .padding(innerPadding),
+            modifier = Modifier.fillMaxSize(),
         ) {
             LazyColumn(
                 state = listState,
                 modifier = Modifier.fillMaxSize(),
                 reverseLayout = true,
-                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 12.dp),
+                contentPadding = PaddingValues(
+                    start = 10.dp + innerPadding.calculateStartPadding(chatLayoutDir),
+                    end = 10.dp + innerPadding.calculateEndPadding(chatLayoutDir),
+                    top = innerPadding.calculateTopPadding() + 12.dp,
+                    bottom = innerPadding.calculateBottomPadding() + 12.dp,
+                ),
                 verticalArrangement = Arrangement.spacedBy(4.dp),
             ) {
                 itemsIndexed(
@@ -1576,9 +1602,11 @@ fun ChatDetailScreen(
                                     .padding(vertical = 8.dp),
                                 contentAlignment = Alignment.Center,
                             ) {
-                                Surface(
-                                    color = WaColors.Surface,
-                                    shape = RoundedCornerShape(WaShapes.PillRadius),
+                                Box(
+                                    modifier = Modifier.waGlass(
+                                        shape = RoundedCornerShape(WaShapes.PillRadius),
+                                        style = WaGlassStyle.CHROME,
+                                    ),
                                 ) {
                                     Text(
                                         text = formatDateDividerLabel(msg.ts),
@@ -1672,26 +1700,23 @@ fun ChatDetailScreen(
                 exit = scaleOut() + fadeOut(),
                 modifier = Modifier
                     .align(Alignment.BottomEnd)
-                    .padding(end = 14.dp, bottom = 14.dp),
+                    .padding(end = 14.dp, bottom = innerPadding.calculateBottomPadding() + 14.dp),
             ) {
                 Box(contentAlignment = Alignment.TopEnd) {
-                    Surface(
-                        color = WaColors.SurfaceElevated,
-                        shape = CircleShape,
-                        tonalElevation = 4.dp,
+                    Box(
                         modifier = Modifier
                             .size(44.dp)
+                            .waGlass(shape = CircleShape, style = WaGlassStyle.ELEVATED, accentGlow = unreadCount > 0)
                             .clickable {
                                 scope.launch { listState.animateScrollToItem(0) }
                             },
+                        contentAlignment = Alignment.Center,
                     ) {
-                        Box(contentAlignment = Alignment.Center) {
-                            Icon(
-                                imageVector = Icons.Rounded.KeyboardArrowDown,
-                                contentDescription = "Scroll to bottom",
-                                tint = WaColors.TextPrimary,
-                            )
-                        }
+                        Icon(
+                            imageVector = Icons.Rounded.KeyboardArrowDown,
+                            contentDescription = "Scroll to bottom",
+                            tint = WaColors.TextPrimary,
+                        )
                     }
                     if (unreadCount > 0) {
                         Surface(
@@ -2036,6 +2061,7 @@ fun ChatDetailScreen(
             },
         )
     }
+    }
 }
 
 @OptIn(ExperimentalFoundationApi::class)
@@ -2201,8 +2227,12 @@ private fun MessageBubbleRow(
                 }
             } else {
                 Surface(
-                    color = if (msg.fromMe) WaColors.OutgoingBubble else WaColors.IncomingBubble,
+                    color = if (msg.fromMe) WaColors.OutgoingBubble.copy(alpha = 0.88f) else WaColors.IncomingBubble.copy(alpha = 0.88f),
                     shape = bubbleShape,
+                    border = BorderStroke(
+                        width = 0.65.dp,
+                        color = if (msg.fromMe) WaColors.Primary.copy(alpha = 0.25f) else WaColors.GlassHighlightEdge.copy(alpha = 0.14f),
+                    ),
                     modifier = Modifier.combinedClickable(
                         onClick = onTap,
                         onLongClick = onLongPress,

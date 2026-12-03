@@ -111,15 +111,19 @@ import kt.sanatani.wapower.db.MessageEntity
 import kt.sanatani.wapower.db.NewsletterEntity
 import kt.sanatani.wapower.db.NewsletterMessageEntity
 import kt.sanatani.wapower.db.normalizeJid
+import kt.sanatani.wapower.ui.components.LocalBottomOverlayPadding
 import kt.sanatani.wapower.ui.components.WaAnimatedSection
 import kt.sanatani.wapower.ui.components.WaAvatar
 import kt.sanatani.wapower.ui.components.WaFilterChip
+import kt.sanatani.wapower.ui.components.WaGlassStyle
 import kt.sanatani.wapower.ui.components.WaLabeledInput
 import kt.sanatani.wapower.ui.components.WaMarkdown
 import kt.sanatani.wapower.ui.components.WaPrimaryButton
 import kt.sanatani.wapower.ui.components.WaProfileHeaderAction
 import kt.sanatani.wapower.ui.components.WaSearchBar
+import kt.sanatani.wapower.ui.components.WaTabHeader
 import kt.sanatani.wapower.ui.components.formatShortTime
+import kt.sanatani.wapower.ui.components.waGlass
 import kt.sanatani.wapower.ui.theme.WaColors
 import kt.sanatani.wapower.ui.theme.WaDimens
 import kt.sanatani.wapower.ui.theme.WaShapes
@@ -220,64 +224,51 @@ fun UpdatesScreen(
         }
     }
 
+    val bottomClearance = LocalBottomOverlayPadding.current
     Box(
-        modifier = Modifier
-            .fillMaxSize()
-            .background(WaColors.Background),
+        modifier = Modifier.fillMaxSize(),
     ) {
         Column(modifier = Modifier.fillMaxSize()) {
-            // Flat WhatsApp Updates Top Bar
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .heightIn(min = WaDimens.HeaderHeight)
-                    .padding(start = WaDimens.ScreenHorizontal, end = 6.dp, top = 8.dp, bottom = 6.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween,
+            WaTabHeader(
+                title = "Updates",
+                subtitle = "Zero-seen Status Vault, channels & communities",
             ) {
-                Text(
-                    text = "Updates",
-                    style = MaterialTheme.typography.headlineMedium,
-                    color = WaColors.TextPrimary,
-                )
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    IconButton(
-                        onClick = {
-                            searchOpen = !searchOpen
-                            if (!searchOpen) searchQuery = ""
-                        },
-                        modifier = Modifier.size(44.dp),
-                    ) {
-                        Icon(
-                            imageVector = if (searchOpen) Icons.Rounded.Close else Icons.Rounded.Search,
-                            contentDescription = "Search updates",
-                            tint = WaColors.TextPrimary,
-                        )
-                    }
-                    IconButton(
-                        enabled = !syncingChannels,
-                        onClick = {
-                            syncingChannels = true
-                            scope.launch {
-                                val count = onSyncChannels()
-                                syncingChannels = false
-                                statusNotice = "Synced $count channel(s)"
-                            }
-                        },
-                        modifier = Modifier.size(44.dp),
-                    ) {
-                        if (syncingChannels) {
-                            CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp, color = WaColors.Primary)
-                        } else {
-                            Icon(Icons.Rounded.Refresh, contentDescription = "Sync channels", tint = WaColors.TextPrimary)
-                        }
-                    }
-                    WaProfileHeaderAction(
-                        displayName = selfName,
-                        avatarPath = selfAvatar,
-                        onClick = onOpenProfileSettings,
+                IconButton(
+                    onClick = {
+                        searchOpen = !searchOpen
+                        if (!searchOpen) searchQuery = ""
+                    },
+                    modifier = Modifier.size(44.dp),
+                ) {
+                    Icon(
+                        imageVector = if (searchOpen) Icons.Rounded.Close else Icons.Rounded.Search,
+                        contentDescription = "Search updates",
+                        tint = WaColors.TextPrimary,
                     )
                 }
+                IconButton(
+                    enabled = !syncingChannels,
+                    onClick = {
+                        syncingChannels = true
+                        scope.launch {
+                            val count = onSyncChannels()
+                            syncingChannels = false
+                            statusNotice = "Synced $count channel(s)"
+                        }
+                    },
+                    modifier = Modifier.size(44.dp),
+                ) {
+                    if (syncingChannels) {
+                        CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp, color = WaColors.Primary)
+                    } else {
+                        Icon(Icons.Rounded.Refresh, contentDescription = "Sync channels", tint = WaColors.TextPrimary)
+                    }
+                }
+                WaProfileHeaderAction(
+                    displayName = selfName,
+                    avatarPath = selfAvatar,
+                    onClick = onOpenProfileSettings,
+                )
             }
 
             WaAnimatedSection(visible = searchOpen) {
@@ -297,8 +288,13 @@ fun UpdatesScreen(
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .background(WaColors.Surface)
-                        .padding(horizontal = WaDimens.ScreenHorizontal, vertical = 6.dp),
+                        .padding(horizontal = WaDimens.ScreenHorizontal, vertical = 4.dp)
+                        .waGlass(
+                            shape = RoundedCornerShape(WaShapes.InputRadius),
+                            style = WaGlassStyle.ELEVATED,
+                            accentGlow = true,
+                        )
+                        .padding(horizontal = 12.dp, vertical = 4.dp),
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
@@ -311,7 +307,7 @@ fun UpdatesScreen(
 
             LazyColumn(
                 modifier = Modifier.fillMaxSize(),
-                contentPadding = PaddingValues(bottom = 140.dp),
+                contentPadding = PaddingValues(bottom = bottomClearance + 132.dp),
             ) {
                 // ---- Status Section Header ----
                 item(key = "hdr_status") {
@@ -323,9 +319,12 @@ fun UpdatesScreen(
                         horizontalArrangement = Arrangement.SpaceBetween,
                     ) {
                         Text("Status", style = MaterialTheme.typography.titleLarge, color = WaColors.TextPrimary)
-                        Surface(
-                            color = WaColors.Surface,
-                            shape = RoundedCornerShape(WaShapes.PillRadius),
+                        Box(
+                            modifier = Modifier.waGlass(
+                                shape = RoundedCornerShape(WaShapes.PillRadius),
+                                style = WaGlassStyle.GOLD,
+                                accentGlow = true,
+                            ),
                         ) {
                             Row(
                                 modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
@@ -583,20 +582,24 @@ fun UpdatesScreen(
             }
         }
 
-        // Authentic WhatsApp Dual Squircle FABs (Text pencil above Camera+)
+        // Authentic WhatsApp Dual Squircle FABs (Frosted Text pencil above Gold Camera+)
         Column(
             modifier = Modifier
                 .align(Alignment.BottomEnd)
-                .padding(16.dp),
+                .padding(end = 16.dp, bottom = bottomClearance + 14.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
             SmallFloatingActionButton(
                 onClick = { showTextStatusDialog = true },
-                containerColor = WaColors.SurfaceElevated,
+                containerColor = Color.Transparent,
                 contentColor = WaColors.TextPrimary,
                 shape = RoundedCornerShape(12.dp),
-                elevation = FloatingActionButtonDefaults.elevation(defaultElevation = 2.dp),
+                elevation = FloatingActionButtonDefaults.elevation(defaultElevation = 0.dp),
+                modifier = Modifier.waGlass(
+                    shape = RoundedCornerShape(12.dp),
+                    style = WaGlassStyle.ELEVATED,
+                ),
             ) {
                 Icon(Icons.Rounded.Edit, contentDescription = "Text status", modifier = Modifier.size(20.dp))
             }
@@ -767,7 +770,7 @@ fun UpdatesScreen(
         }
         ModalBottomSheet(
             onDismissRequest = { activeCommunity = null },
-            containerColor = WaColors.Surface,
+            containerColor = WaColors.GlassSheet,
             contentColor = WaColors.TextPrimary,
         ) {
             Column(
@@ -1172,7 +1175,7 @@ private fun FollowOrCreateChannelSheet(
 
     ModalBottomSheet(
         onDismissRequest = onDismiss,
-        containerColor = WaColors.Surface,
+        containerColor = WaColors.GlassSheet,
         contentColor = WaColors.TextPrimary,
     ) {
         Column(

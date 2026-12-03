@@ -109,7 +109,7 @@ internal fun MessageActionsSheet(
 
     ModalBottomSheet(
         onDismissRequest = onDismiss,
-        containerColor = WaColors.Surface,
+        containerColor = WaColors.GlassSheet,
         contentColor = WaColors.TextPrimary,
     ) {
         Column(
@@ -325,7 +325,7 @@ internal fun CapturedHistorySheet(
 
     ModalBottomSheet(
         onDismissRequest = onDismiss,
-        containerColor = WaColors.Surface,
+        containerColor = WaColors.GlassSheet,
         contentColor = WaColors.TextPrimary,
     ) {
         Column(
@@ -416,7 +416,7 @@ internal fun ProtocolInspectorSheet(
 
     ModalBottomSheet(
         onDismissRequest = onDismiss,
-        containerColor = WaColors.Surface,
+        containerColor = WaColors.GlassSheet,
         contentColor = WaColors.TextPrimary,
     ) {
         Column(
@@ -530,7 +530,7 @@ internal fun ForwardPickerSheet(
 
     ModalBottomSheet(
         onDismissRequest = onDismiss,
-        containerColor = WaColors.Surface,
+        containerColor = WaColors.GlassSheet,
         contentColor = WaColors.TextPrimary,
     ) {
         Column(
@@ -671,7 +671,7 @@ internal fun ChatStealthAndScheduleSheet(
 
     ModalBottomSheet(
         onDismissRequest = onDismiss,
-        containerColor = WaColors.Surface,
+        containerColor = WaColors.GlassSheet,
         contentColor = WaColors.TextPrimary,
     ) {
         Column(

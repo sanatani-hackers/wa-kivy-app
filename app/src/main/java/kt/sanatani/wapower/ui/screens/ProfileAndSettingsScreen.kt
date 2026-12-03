@@ -106,6 +106,7 @@ import kt.sanatani.wapower.db.BlockedContactEntity
 import kt.sanatani.wapower.db.ContactEntity
 import kt.sanatani.wapower.db.MessageEntity
 import kt.sanatani.wapower.db.normalizeJid
+import kt.sanatani.wapower.ui.components.WaAmbientBackdrop
 import kt.sanatani.wapower.ui.components.WaAvatar
 import kt.sanatani.wapower.ui.components.WaFilterChip
 import kt.sanatani.wapower.ui.components.WaPrimaryButton
@@ -212,14 +213,17 @@ fun ProfileAndSettingsScreen(
         }
     }
 
+    WaAmbientBackdrop(warmAlpha = 0.08f, coolAlpha = 0.05f) {
     Scaffold(
-        containerColor = WaColors.Background,
+        containerColor = Color.Transparent,
         contentWindowInsets = WindowInsets(0, 0, 0, 0),
         topBar = {
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .background(WaColors.BackgroundSecondary)
+                    .background(
+                        Brush.verticalGradient(listOf(WaColors.GlassChromeTop, WaColors.GlassChromeBottom.copy(alpha = 0.88f)))
+                    )
                     .windowInsetsPadding(
                         WindowInsets.safeDrawing.only(WindowInsetsSides.Top + WindowInsetsSides.Horizontal)
                     ),
@@ -483,7 +487,7 @@ fun ProfileAndSettingsScreen(
     activeSheet?.let { kind ->
         ModalBottomSheet(
             onDismissRequest = { activeSheet = null },
-            containerColor = WaColors.Surface,
+            containerColor = WaColors.GlassSheet,
             contentColor = WaColors.TextPrimary,
         ) {
             Column(
@@ -979,7 +983,7 @@ fun ProfileAndSettingsScreen(
     editingPrivacySpec?.let { spec ->
         ModalBottomSheet(
             onDismissRequest = { editingPrivacySpec = null },
-            containerColor = WaColors.Surface,
+            containerColor = WaColors.GlassSheet,
             contentColor = WaColors.TextPrimary,
         ) {
             Column(
@@ -1007,7 +1011,7 @@ fun ProfileAndSettingsScreen(
     if (showBlockedSheet) {
         ModalBottomSheet(
             onDismissRequest = { showBlockedSheet = false },
-            containerColor = WaColors.Surface,
+            containerColor = WaColors.GlassSheet,
             contentColor = WaColors.TextPrimary,
         ) {
             Column(
@@ -1078,6 +1082,7 @@ fun ProfileAndSettingsScreen(
                 TextButton(onClick = { showConfirmUnlink = false }) { Text("Cancel", color = WaColors.TextSecondary) }
             },
         )
+    }
     }
 }
 

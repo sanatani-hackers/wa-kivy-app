@@ -84,6 +84,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.layout.ContentScale
@@ -109,8 +110,10 @@ import kt.sanatani.wapower.db.ChatListRow
 import kt.sanatani.wapower.db.ContactEntity
 import kt.sanatani.wapower.db.MessageEntity
 import kt.sanatani.wapower.db.normalizeJid
+import kt.sanatani.wapower.ui.components.LocalBottomOverlayPadding
 import kt.sanatani.wapower.ui.components.WaAvatar
 import kt.sanatani.wapower.ui.components.WaFilterChip
+import kt.sanatani.wapower.ui.components.WaGlassStyle
 import kt.sanatani.wapower.ui.components.WaLabeledInput
 import kt.sanatani.wapower.ui.components.WaMarkdown
 import kt.sanatani.wapower.ui.components.WaPrimaryButton
@@ -119,6 +122,7 @@ import kt.sanatani.wapower.ui.components.WaPulseDot
 import kt.sanatani.wapower.ui.components.WaSearchBar
 import kt.sanatani.wapower.ui.components.WaSecondaryButton
 import kt.sanatani.wapower.ui.components.formatShortTime
+import kt.sanatani.wapower.ui.components.waGlass
 import kt.sanatani.wapower.ui.theme.WaColors
 import kt.sanatani.wapower.ui.theme.WaDimens
 import kt.sanatani.wapower.ui.theme.WaShapes
@@ -286,13 +290,12 @@ fun ChatsScreen(
         showPinPrompt = true
     }
 
+    val bottomClearance = LocalBottomOverlayPadding.current
     Box(
-        modifier = Modifier
-            .fillMaxSize()
-            .background(WaColors.Background),
+        modifier = Modifier.fillMaxSize(),
     ) {
         Column(modifier = Modifier.fillMaxSize()) {
-            // Contextual multi-select header OR normal Chats top bar
+            // Contextual multi-select header OR frosted obsidian Chats top bar
             if (selectedChatJids.isNotEmpty()) {
                 val selectedRows = remember(selectedChatJids, allChatsByJid) {
                     selectedChatJids.mapNotNull { allChatsByJid[it] }
@@ -308,7 +311,9 @@ fun ChatsScreen(
                     modifier = Modifier
                         .fillMaxWidth()
                         .heightIn(min = WaDimens.HeaderHeight)
-                        .background(WaColors.Surface)
+                        .background(
+                            Brush.verticalGradient(listOf(WaColors.GlassChromeTop, WaColors.GlassChromeBottom))
+                        )
                         .padding(horizontal = 4.dp, vertical = 6.dp),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.SpaceBetween,
@@ -475,6 +480,11 @@ fun ChatsScreen(
                     modifier = Modifier
                         .fillMaxWidth()
                         .heightIn(min = WaDimens.HeaderHeight)
+                        .background(
+                            Brush.verticalGradient(
+                                listOf(WaColors.GlassChromeTop, WaColors.GlassChromeBottom.copy(alpha = 0.72f))
+                            )
+                        )
                         .padding(start = WaDimens.ScreenHorizontal, end = 8.dp, top = 8.dp, bottom = 6.dp),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.SpaceBetween,
@@ -598,13 +608,19 @@ fun ChatsScreen(
                 } else {
                     LazyColumn(
                         modifier = Modifier.fillMaxSize(),
-                        contentPadding = PaddingValues(bottom = 88.dp),
+                        contentPadding = PaddingValues(bottom = bottomClearance + 84.dp),
                     ) {
                         item(key = "vault_banner") {
                             Row(
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .padding(horizontal = WaDimens.ScreenHorizontal, vertical = 6.dp),
+                                    .padding(horizontal = WaDimens.ScreenHorizontal, vertical = 6.dp)
+                                    .waGlass(
+                                        shape = RoundedCornerShape(WaShapes.InputRadius),
+                                        style = WaGlassStyle.CARD,
+                                        accentGlow = true,
+                                    )
+                                    .padding(horizontal = 12.dp, vertical = 8.dp),
                                 verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.SpaceBetween,
                             ) {
@@ -702,16 +718,20 @@ fun ChatsScreen(
                     val listNowSec = remember(filteredChats.size) { System.currentTimeMillis() / 1000L }
                     LazyColumn(
                         modifier = Modifier.fillMaxSize(),
-                        contentPadding = PaddingValues(bottom = 96.dp),
+                        contentPadding = PaddingValues(bottom = bottomClearance + 84.dp),
                     ) {
                         if (filter == ChatFilter.ALL && query.isBlank() && visibleArchived.isNotEmpty()) {
                             item(key = "archived_top_row") {
                                 Row(
                                     modifier = Modifier
                                         .fillMaxWidth()
-                                        .heightIn(min = 52.dp)
+                                        .padding(horizontal = WaDimens.ScreenHorizontal, vertical = 4.dp)
+                                        .waGlass(
+                                            shape = RoundedCornerShape(WaShapes.InputRadius),
+                                            style = WaGlassStyle.CARD,
+                                        )
                                         .clickable { filter = ChatFilter.ARCHIVED }
-                                        .padding(horizontal = WaDimens.ScreenHorizontal, vertical = 10.dp),
+                                        .padding(horizontal = 12.dp, vertical = 9.dp),
                                     verticalAlignment = Alignment.CenterVertically,
                                     horizontalArrangement = Arrangement.spacedBy(14.dp),
                                 ) {
@@ -848,7 +868,7 @@ fun ChatsScreen(
             elevation = FloatingActionButtonDefaults.elevation(defaultElevation = 3.dp),
             modifier = Modifier
                 .align(Alignment.BottomEnd)
-                .padding(16.dp),
+                .padding(end = 16.dp, bottom = bottomClearance + 14.dp),
         ) {
             Icon(
                 imageVector = Icons.Rounded.AddComment,
@@ -862,7 +882,7 @@ fun ChatsScreen(
         val targetList = mutePickerJids
         ModalBottomSheet(
             onDismissRequest = { mutePickerJids = emptyList() },
-            containerColor = WaColors.Surface,
+            containerColor = WaColors.GlassSheet,
             contentColor = WaColors.TextPrimary,
         ) {
             Column(
@@ -1041,7 +1061,7 @@ fun ChatsScreen(
     if (showHiddenVault) {
         ModalBottomSheet(
             onDismissRequest = { showHiddenVault = false },
-            containerColor = WaColors.Surface,
+            containerColor = WaColors.GlassSheet,
             contentColor = WaColors.TextPrimary,
         ) {
             Column(
@@ -1165,7 +1185,7 @@ fun ChatsScreen(
 
         ModalBottomSheet(
             onDismissRequest = { showQuickSheet = false },
-            containerColor = WaColors.Surface,
+            containerColor = WaColors.GlassSheet,
             contentColor = WaColors.TextPrimary,
         ) {
             Column(

@@ -56,8 +56,12 @@ import kotlinx.coroutines.launch
 import kt.sanatani.wapower.core.WaDisplayFormatter
 import kt.sanatani.wapower.core.WhatsAppCheckResult
 import kt.sanatani.wapower.db.ContactEntity
+import kt.sanatani.wapower.ui.components.LocalBottomOverlayPadding
 import kt.sanatani.wapower.ui.components.WaAnimatedSection
 import kt.sanatani.wapower.ui.components.WaAvatar
+import kt.sanatani.wapower.ui.components.WaGlassStyle
+import kt.sanatani.wapower.ui.components.WaTabHeader
+import kt.sanatani.wapower.ui.components.waGlass
 import kt.sanatani.wapower.ui.components.WaFilterChip
 import kt.sanatani.wapower.ui.components.WaPrimaryButton
 import kt.sanatani.wapower.ui.components.WaProfileHeaderAction
@@ -124,61 +128,38 @@ fun ContactsScreen(
         }
     }
 
+    val bottomClearance = LocalBottomOverlayPadding.current
     Box(
-        modifier = Modifier
-            .fillMaxSize()
-            .background(WaColors.Background),
+        modifier = Modifier.fillMaxSize(),
     ) {
         Column(
             modifier = Modifier.fillMaxSize(),
         ) {
-            // Clean WhatsApp Contacts Top Bar
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .heightIn(min = WaDimens.HeaderHeight)
-                    .padding(start = WaDimens.ScreenHorizontal, end = 6.dp, top = 8.dp, bottom = 6.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween,
+            WaTabHeader(
+                title = "Contacts",
+                subtitle = "${cleanContacts.size} contacts",
             ) {
-                Column(
-                    modifier = Modifier.weight(1f),
-                    verticalArrangement = Arrangement.spacedBy(2.dp),
+                IconButton(
+                    onClick = {
+                        searchOpen = !searchOpen
+                        if (!searchOpen) query = ""
+                    },
+                    modifier = Modifier.size(44.dp),
                 ) {
-                    Text(
-                        text = "Contacts",
-                        style = MaterialTheme.typography.headlineMedium,
-                        color = WaColors.TextPrimary,
-                    )
-                    Text(
-                        text = "${cleanContacts.size} contacts",
-                        style = MaterialTheme.typography.labelMedium,
-                        color = WaColors.TextSecondary,
+                    Icon(
+                        imageVector = if (searchOpen) Icons.Rounded.Close else Icons.Rounded.Search,
+                        contentDescription = "Search contacts",
+                        tint = WaColors.TextPrimary,
                     )
                 }
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    IconButton(
-                        onClick = {
-                            searchOpen = !searchOpen
-                            if (!searchOpen) query = ""
-                        },
-                        modifier = Modifier.size(44.dp),
-                    ) {
-                        Icon(
-                            imageVector = if (searchOpen) Icons.Rounded.Close else Icons.Rounded.Search,
-                            contentDescription = "Search contacts",
-                            tint = WaColors.TextPrimary,
-                        )
-                    }
-                    IconButton(onClick = onResync, modifier = Modifier.size(44.dp)) {
-                        Icon(Icons.Rounded.Refresh, contentDescription = "Resync contacts", tint = WaColors.TextPrimary)
-                    }
-                    WaProfileHeaderAction(
-                        displayName = selfName,
-                        avatarPath = selfAvatar,
-                        onClick = onOpenProfileSettings,
-                    )
+                IconButton(onClick = onResync, modifier = Modifier.size(44.dp)) {
+                    Icon(Icons.Rounded.Refresh, contentDescription = "Resync contacts", tint = WaColors.TextPrimary)
                 }
+                WaProfileHeaderAction(
+                    displayName = selfName,
+                    avatarPath = selfAvatar,
+                    onClick = onOpenProfileSettings,
+                )
             }
 
             WaAnimatedSection(visible = searchOpen) {
@@ -207,13 +188,18 @@ fun ContactsScreen(
                 }
             }
 
-            // Clean WhatsApp quick action row: Verify / New WhatsApp number
+            // Frosted Glass Quick Action Pill: Verify / New WhatsApp number
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .heightIn(min = 60.dp)
+                    .padding(horizontal = WaDimens.ScreenHorizontal, vertical = 6.dp)
+                    .waGlass(
+                        shape = RoundedCornerShape(WaShapes.CardRadius),
+                        style = WaGlassStyle.ELEVATED,
+                        accentGlow = true,
+                    )
                     .clickable { showChecker = true }
-                    .padding(horizontal = WaDimens.ScreenHorizontal, vertical = 8.dp),
+                    .padding(horizontal = 14.dp, vertical = 10.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(14.dp),
             ) {
@@ -248,7 +234,7 @@ fun ContactsScreen(
             } else {
                 LazyColumn(
                     modifier = Modifier.fillMaxSize(),
-                    contentPadding = PaddingValues(bottom = 88.dp),
+                    contentPadding = PaddingValues(bottom = bottomClearance + 84.dp),
                 ) {
                     items(
                         items = filtered,
@@ -335,7 +321,7 @@ fun ContactsScreen(
             elevation = FloatingActionButtonDefaults.elevation(defaultElevation = 4.dp),
             modifier = Modifier
                 .align(Alignment.BottomEnd)
-                .padding(16.dp)
+                .padding(end = 16.dp, bottom = bottomClearance + 14.dp)
                 .size(56.dp),
         ) {
             Icon(Icons.Rounded.PersonSearch, contentDescription = "Verify or message number", modifier = Modifier.size(24.dp))
@@ -345,7 +331,7 @@ fun ContactsScreen(
     if (showChecker) {
         ModalBottomSheet(
             onDismissRequest = { showChecker = false },
-            containerColor = WaColors.Surface,
+            containerColor = WaColors.GlassSheet,
             contentColor = WaColors.TextPrimary,
         ) {
             Column(

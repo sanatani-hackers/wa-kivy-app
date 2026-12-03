@@ -67,6 +67,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color as ComposeColor
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.text.AnnotatedString
@@ -86,13 +87,17 @@ import kt.sanatani.wapower.core.ConnectionPhase
 import kt.sanatani.wapower.core.GhostConfig
 import kt.sanatani.wapower.core.SyncState
 import kt.sanatani.wapower.core.WaUiState
+import kt.sanatani.wapower.ui.components.WaAmbientBackdrop
 import kt.sanatani.wapower.ui.components.WaAnimatedSection
 import kt.sanatani.wapower.ui.components.WaFilterChip
 import kt.sanatani.wapower.ui.components.WaFlatMenuRow
+import kt.sanatani.wapower.ui.components.WaGlassCard
+import kt.sanatani.wapower.ui.components.WaGlassStyle
 import kt.sanatani.wapower.ui.components.WaLabeledInput
 import kt.sanatani.wapower.ui.components.WaPrimaryButton
 import kt.sanatani.wapower.ui.components.WaPulseDot
 import kt.sanatani.wapower.ui.components.WaSecondaryButton
+import kt.sanatani.wapower.ui.components.waGlass
 import kt.sanatani.wapower.ui.theme.WaColors
 import kt.sanatani.wapower.ui.theme.WaDimens
 import kt.sanatani.wapower.ui.theme.WaShapes
@@ -135,49 +140,46 @@ fun ConnectScreen(
         state.phase != ConnectionPhase.LOGGED_OUT &&
         state.phase != ConnectionPhase.ERROR
 
-    Scaffold(
-        containerColor = WaColors.Background,
-        contentWindowInsets = WindowInsets.safeDrawing,
-    ) { innerPadding ->
-        Column(
-            modifier = Modifier
-                .fillMaxSize()
-                .padding(innerPadding)
-                .imePadding()
-                .verticalScroll(rememberScrollState())
-                .padding(horizontal = WaDimens.ScreenHorizontal, vertical = 18.dp),
-            verticalArrangement = Arrangement.spacedBy(18.dp),
-        ) {
-            // Hero Centered WhatsApp Linked Companion Identity
+    WaAmbientBackdrop {
+        Scaffold(
+            containerColor = ComposeColor.Transparent,
+            contentWindowInsets = WindowInsets.safeDrawing,
+        ) { innerPadding ->
             Column(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalAlignment = Alignment.CenterHorizontally,
-                verticalArrangement = Arrangement.spacedBy(8.dp),
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(innerPadding)
+                    .imePadding()
+                    .verticalScroll(rememberScrollState())
+                    .padding(horizontal = WaDimens.ScreenHorizontal, vertical = 18.dp),
+                verticalArrangement = Arrangement.spacedBy(18.dp),
             ) {
-                Surface(
-                    color = WaColors.Surface,
-                    shape = CircleShape,
-                    border = BorderStroke(1.dp, WaColors.Primary.copy(alpha = 0.4f)),
-                    modifier = Modifier.size(64.dp),
+                // Hero Centered WhatsApp Linked Companion Identity
+                Column(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
-                    Box(contentAlignment = Alignment.Center) {
+                    Box(
+                        modifier = Modifier
+                            .size(66.dp)
+                            .waGlass(shape = CircleShape, style = WaGlassStyle.GOLD, accentGlow = true),
+                        contentAlignment = Alignment.Center,
+                    ) {
                         Icon(Icons.Rounded.Bolt, contentDescription = null, tint = WaColors.Primary, modifier = Modifier.size(30.dp))
                     }
+                    Text("WA power", style = MaterialTheme.typography.headlineMedium, color = WaColors.TextPrimary)
+                    StatusSignalPill(phase = state.phase, nativeVersion = state.nativeVersion)
                 }
-                Text("WA power", style = MaterialTheme.typography.headlineMedium, color = WaColors.TextPrimary)
-                StatusSignalPill(phase = state.phase, nativeVersion = state.nativeVersion)
-            }
 
-            // Clean Session Status Surface
-            Surface(
-                color = WaColors.Surface,
-                shape = RoundedCornerShape(WaShapes.CardRadius),
-                border = BorderStroke(0.6.dp, androidx.compose.ui.graphics.Color.White.copy(alpha = 0.07f)),
-                modifier = Modifier.fillMaxWidth(),
-            ) {
-                Column(
-                    modifier = Modifier.padding(16.dp),
-                    verticalArrangement = Arrangement.spacedBy(12.dp),
+                // Clean Session Status Glass Surface
+                WaGlassCard(
+                    style = WaGlassStyle.ELEVATED,
+                    accentGlow = state.phase == ConnectionPhase.READY || state.phase == ConnectionPhase.CONNECTED,
+                    contentPadding = PaddingValues(16.dp),
+                ) {
+                    Column(
+                        verticalArrangement = Arrangement.spacedBy(12.dp),
                 ) {
                     Row(
                         modifier = Modifier.fillMaxWidth(),
@@ -265,16 +267,14 @@ fun ConnectScreen(
                 }
             }
 
-            // Sleek Pairing Card (Only when unpaired/connecting)
+            // Sleek Pairing Glass Card (Only when unpaired/connecting)
             if (state.phase != ConnectionPhase.CONNECTED && state.phase != ConnectionPhase.READY) {
-                Surface(
-                    color = WaColors.Surface,
-                    shape = RoundedCornerShape(WaShapes.CardRadius),
-                    border = BorderStroke(0.6.dp, WaColors.Primary.copy(alpha = 0.25f)),
-                    modifier = Modifier.fillMaxWidth(),
+                WaGlassCard(
+                    style = WaGlassStyle.CARD,
+                    accentGlow = true,
+                    contentPadding = PaddingValues(16.dp),
                 ) {
                     Column(
-                        modifier = Modifier.padding(16.dp),
                         verticalArrangement = Arrangement.spacedBy(14.dp),
                     ) {
                         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -307,10 +307,14 @@ fun ConnectScreen(
                                 Text(state.pairingError, style = MaterialTheme.typography.bodyMedium, color = WaColors.Danger)
                             }
                             if (!state.pairingCode.isNullOrBlank()) {
-                                Surface(
-                                    color = WaColors.InputBackground,
-                                    shape = RoundedCornerShape(WaShapes.InputRadius),
-                                    modifier = Modifier.fillMaxWidth(),
+                                Box(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .waGlass(
+                                            shape = RoundedCornerShape(WaShapes.InputRadius),
+                                            style = WaGlassStyle.GOLD,
+                                            accentGlow = true,
+                                        ),
                                 ) {
                                     Row(
                                         modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp),
@@ -373,10 +377,9 @@ fun ConnectScreen(
                 }
             }
 
-            // Compact Telemetry Counters
-            Surface(
-                color = WaColors.Surface,
-                shape = RoundedCornerShape(WaShapes.CardRadius),
+            // Compact Telemetry Counters (Glass Panel)
+            WaGlassCard(
+                style = WaGlassStyle.CARD,
                 modifier = Modifier.fillMaxWidth(),
             ) {
                 Row(
@@ -415,11 +418,12 @@ fun ConnectScreen(
             }
         }
     }
+    }
 
     if (showLogsSheet) {
         ModalBottomSheet(
             onDismissRequest = { showLogsSheet = false },
-            containerColor = WaColors.Surface,
+            containerColor = WaColors.GlassSheet,
             contentColor = WaColors.TextPrimary,
         ) {
             Column(
@@ -463,10 +467,13 @@ private fun StatusSignalPill(phase: ConnectionPhase, nativeVersion: String) {
         ConnectionPhase.LOGGED_OUT -> "Logged out" to WaColors.Danger
         ConnectionPhase.ERROR -> "Error" to WaColors.Danger
     }
-    Surface(
-        color = WaColors.Surface,
-        shape = RoundedCornerShape(WaShapes.PillRadius),
-        border = BorderStroke(0.6.dp, color.copy(alpha = 0.35f)),
+    Box(
+        modifier = Modifier
+            .waGlass(
+                shape = RoundedCornerShape(WaShapes.PillRadius),
+                style = WaGlassStyle.CARD,
+                accentGlow = phase == ConnectionPhase.READY || phase == ConnectionPhase.CONNECTED,
+            ),
     ) {
         Row(
             modifier = Modifier.padding(horizontal = 12.dp, vertical = 5.dp),

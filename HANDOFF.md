@@ -2,10 +2,10 @@
 
 **Last Updated:** 2026-12-03  
 **Active Git Repository:** `wa_app/` (`origin`: `https://github.com/sanatani-hackers/wa-kivy-app.git`)  
-**Active Branch:** `kotlin-native` (latest pushed release commit before this doc: `1dc0b62`)  
+**Active Branch:** `kotlin-native` (latest release: `v0.12.0` after `bb655b9`)  
 **Frozen Legacy Branch:** `main` (`92a6fe7`, Python/Kivy v0.3.0 — reference only via `git show main:<path>`)  
-**Current App Release:** `v0.11.0` (`versionCode = 12`, R8 Release APK w/ ART Baseline Profiles)  
-**Latest Verified Local APK:** `/sdcard/Download/wa-power-v0.11.0.apk` (`13M`, SHA-256 `1a092e3975825e8ffca6f418d172e469481b7c385237f42132e4c020e399eeb9`)  
+**Current App Release:** `v0.12.0` (`versionCode = 13`, R8 Release APK w/ ART Baseline Profiles)  
+**Latest Verified Local APK:** `/sdcard/Download/wa-power-v0.12.0.apk` (`13M`, SHA-256 `319c9c5d00826f8eaa8517272f8125953ccdefc3c49825ad1a2d4b2cfd932aa7`)  
 
 ---
 
@@ -75,8 +75,8 @@
 - `features/`: `PowerConfig.kt`, `AiAssistantFeature.kt`, `AntiDeleteHandler.kt`, `AntiViewOnceHandler.kt`, `AutoResponderFeature.kt`, `CommandRouter.kt`, `ReminderFeature.kt`, `SessionBackupManager.kt`.
 
 ### F. Jetpack Compose UI (`app/src/main/java/kt/sanatani/wapower/ui/`)
-- `ui/theme/Theme.kt`: AMOLED Obsidian `#000000`, tonal surfaces `#111214` / `#16181C` / `#1A1C1F`, Warm Gold `#E5C17B`, bubble tokens (`#2B2214` / `#1A1D21`).
-- `ui/components/WaCommonUi.kt` & `WaMarkdown.kt`: Frosted obsidian `WaBottomBar` (specular `0.6.dp` top gradient), `WaFlatMenuRow`, pixel-sized `WaAvatar`, `ThreadLocal` cached date/time formatters, rich inline markdown & clickable `LinkAnnotation.Url` spans.
+- `ui/theme/Theme.kt`: AMOLED Obsidian `#000000`, Obsidian Crystal Glass tokens (`GlassTop`, `GlassBottom`, `GlassChromeTop`, `GlassGoldTop`, `GlassHighlightEdge`, `GlassGoldEdge`, `GlassSheet`), Warm Gold `#E5C17B`, bubble tokens (`#2B2214` / `#1A1D21`).
+- `ui/components/WaGlass.kt`, `WaCommonUi.kt` & `WaMarkdown.kt`: GPU-cached `WaAmbientBackdrop`, `Modifier.waGlass` (translucent gradient + specular bevel rim), `WaGlassCard`, floating frosted glass capsule `WaBottomBar` w/ scroll-behind `LocalBottomOverlayPadding`, frosted `WaTabHeader`/`WaSearchBar`/`WaFilterChip`/`WaFlatMenuRow`, pixel-sized `WaAvatar`, `ThreadLocal` cached date/time formatters, rich inline markdown & clickable `LinkAnnotation.Url` spans.
 - **Root Activity:** `MainActivity.kt` — edge-to-edge host, route-isolated `Flow` collection (prevents root recomposition storms), instant tab switching, `175ms` horizontal chat push/pop transitions, `ActiveCallOverlay` + minimized call return banner, `InAppFileManagerDialog` trigger, and complete system `BackHandler` stack (`overlayCall` minimize -> chat sub-states -> detail/info/settings -> tab filter/search -> non-Chats tab to `Chats` -> exit).
 - **Screens & Dialogs (`ui/screens/`):**
   - `ChatsScreen.kt` (72dp rows, `Draft:` preview, flat top `Archived (N)`, multi-select action bar, Global Chats+Messages search, Live 24h Status Vault filter w/ File Manager link, biometric/PIN Hidden Vault, Select Contact / New Group / Unsaved Number / QR Lookup / Message Yourself sheets)
@@ -94,21 +94,13 @@
 
 ## 3. Verified Build, Test & Release Playbook
 
-### Important Environment Quirks (GitHub Codespace `glowing-winner-q7wxv64qww6xc9v77`)
+### Important Environment Quirks (GitHub Codespace `glowing-winner-q7wxv64qww6xc9v77` — upgraded to `standardLinux32gb`, 4 cores / 16 GB RAM)
 1. **Default JDK 25 crashes Gradle Kotlin DSL (`IllegalArgumentException: 25.0.5.0.2`).** Always export JDK 17 explicitly:
    ```bash
    export JAVA_HOME=/usr/lib/jvm/java-17-openjdk-amd64
    export PATH="$JAVA_HOME/bin:$PATH"
    ```
-2. **Daemon Memory Caps:** Default `-Xmx3072m` + parallel workers can OOM-kill Gradle/Kotlin daemons on 8 GB Codespaces (`GC overhead limit exceeded` below `1g` in Kotlin daemon). Verified reliable invocation:
-   ```bash
-   ./gradlew --stop || true
-   ./gradlew \
-     -Dorg.gradle.java.home=/usr/lib/jvm/java-17-openjdk-amd64 \
-     -Dorg.gradle.jvmargs='-Xmx1536m -XX:MaxMetaspaceSize=512m' \
-     -Dkotlin.daemon.jvm.options='-Xmx1536m' \
-     --no-daemon --max-workers=1 testDebugUnitTest assembleRelease --stacktrace
-   ```
+2. **Gradle Memory & Workers (`4-core / 16 GB` `standardLinux32gb`):** On the upgraded 16 GB VM, `--max-workers=4 -Dorg.gradle.jvmargs='-Xmx4g -XX:MaxMetaspaceSize=768m' -Dkotlin.daemon.jvm.options='-Xmx3g'` completes `assembleRelease` cleanly in ~80s. (On an 8 GB VM, cap to `--max-workers=1 -Xmx1536m`.)
 3. **Preserve `libneonize.so` on Codespace:** Codespace holds the freshly compiled `/home/codespace/wapower_src/app/src/main/jniLibs/arm64-v8a/libneonize.so` (`22,314,600` bytes). Upload tarballs excluding binaries/build dirs:
    ```bash
    tar --exclude='.git' --exclude='.gradle' --exclude='app/build' --exclude='app/.cxx' --exclude='libneonize.so' \
@@ -130,7 +122,7 @@ All JVM tests under `app/src/test/java/kt/sanatani/wapower/`:
 - `jni/NeonizeBridgeTest.kt` (`3`)
 - `ui/`: `Sprint3ModelsTest` (`2`), `Step3MessagingAndRichTextTest` (`3`)
 
-Latest verified test run (`v0.11.0`, commit `1dc0b62`): **68/68 passed, 0 skipped, 0 failures, 0 errors**.
+Latest verified test run (`v0.12.0`): **68/68 debug + 68/68 release passed (`18` suites each, `0` skipped, `0` failures, `0` errors)**, 0 Kotlin compiler warnings.
 
 ---
 
@@ -146,6 +138,7 @@ Latest verified test run (`v0.11.0`, commit `1dc0b62`): **68/68 passed, 0 skippe
 | `v0.9.0` | Old captured vault media cluttering main UI | Main `UpdatesScreen` & `ChatsScreen` Status Vault tabs filter to live 24h items; all saved/archived files across disk + DB live isolated inside `InAppFileManagerDialog`. |
 | `v0.10.0` | Sluggish UI / not matching WhatsApp 120fps feel | Fixed by R8 `release` build w/ ART Baseline Profiles (`34M -> 13M`), hardware Coil `ImageLoaderFactory`, `ThreadLocal` date formatters, route-level `Flow` isolation in `MainActivity`, `contentType` + `remember(...)` scroll guards, and removing bottom-tab bounce/fade. |
 | `v0.11.0` | Phone Back button exits entire app from sub-screens/tabs | Added complete nested `BackHandler` stack across `MainActivity`, `ChatDetailScreen`, `ChatsScreen`, `UpdatesScreen`, `ContactsScreen`, and `CallsScreen`. |
+| `v0.12.0` | Matte opaque surfaces & `ToolsScreen.kt:285` deprecation warning | Added `WaGlass.kt` Obsidian Crystal Glassmorphism (`WaAmbientBackdrop`, `waGlass` specular bevels, floating frosted dock w/ scroll-behind `LocalBottomOverlayPadding`, API 31+ blurred avatar call backdrop) + `Icons.AutoMirrored.Rounded.ReplyAll`. |
 
 ---
 
@@ -154,9 +147,7 @@ Latest verified test run (`v0.11.0`, commit `1dc0b62`): **68/68 passed, 0 skippe
 ### Linked-Companion (`whatsmeow`) Boundaries (Cannot Be Fixed Client-Side)
 - Primary phone OTP signup, Change Number, Delete Account, Passkeys, Email 2FA, Google Drive `crypt14` backup, India UPI Payments, Official Meta AI (`@Meta AI`), 60-digit E2E fingerprint verification, Server `/locked` sync folder, Status viewer privacy enforcement, and companion About write (`404`).
 
-### Clean Future Polish Candidates (`v0.12.0+`)
-1. **Minor Deprecation Cleanup:** `ToolsScreen.kt:285` uses `Icons.Rounded.ReplyAll` -> switch to `Icons.AutoMirrored.Rounded.ReplyAll`.
-2. **Real `API 31+` Frosted Glass Blur Option:** Add optional backdrop `RenderEffect` blur behind `WaBottomBar` / active call deck with a Settings toggle (`"Frosted chrome"`).
-3. **Interactive Poll Voting:** Parse incoming `PollUpdateMessage` votes cleanly in `WaRepository` and allow tapping Poll options to vote (`buildPollVote`).
-4. **Hardware Android `Telecom` / `ConnectionService`:** Expose active VoIP calls to Bluetooth headsets, Android Auto, and native lockscreen call controls.
-5. **Group `GroupInfo` UI Read-Back:** Hydrate `joinApprovalToggle` & `memberAddAdminToggle` switches in `ContactAndGroupInfoScreen` directly from protobuf fields (`GroupIsJoinApprovalRequired` / `GroupMemberAddMode`) if exposed by `Neonize.proto`.
+### Clean Future Polish Candidates (`v0.13.0+`)
+1. **Interactive Poll Voting:** Parse incoming `PollUpdateMessage` votes cleanly in `WaRepository` and allow tapping Poll options to vote (`buildPollVote`).
+2. **Hardware Android `Telecom` / `ConnectionService`:** Expose active VoIP calls to Bluetooth headsets, Android Auto, and native lockscreen call controls.
+3. **Group `GroupInfo` UI Read-Back:** Hydrate `joinApprovalToggle` & `memberAddAdminToggle` switches in `ContactAndGroupInfoScreen` directly from protobuf fields (`GroupIsJoinApprovalRequired` / `GroupMemberAddMode`) if exposed by `Neonize.proto`.

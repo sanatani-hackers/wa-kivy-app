@@ -29,6 +29,8 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.WindowInsetsSides
+import androidx.compose.foundation.layout.calculateEndPadding
+import androidx.compose.foundation.layout.calculateStartPadding
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.imePadding
@@ -43,13 +45,12 @@ import androidx.compose.material.icons.rounded.Call
 import androidx.compose.material.icons.rounded.CallEnd
 import androidx.compose.material.icons.rounded.OpenInFull
 import androidx.compose.material.icons.rounded.Videocam
-import androidx.compose.material3.Card
-import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -60,6 +61,8 @@ import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -72,8 +75,12 @@ import kt.sanatani.wapower.core.WaFileManager
 import kt.sanatani.wapower.core.WaNotificationHelper
 import kt.sanatani.wapower.db.normalizeJid
 import kt.sanatani.wapower.service.WaForegroundService
+import kt.sanatani.wapower.ui.components.LocalBottomOverlayPadding
 import kt.sanatani.wapower.ui.components.MainTab
+import kt.sanatani.wapower.ui.components.WaAmbientBackdrop
 import kt.sanatani.wapower.ui.components.WaBottomBar
+import kt.sanatani.wapower.ui.components.WaGlassCard
+import kt.sanatani.wapower.ui.components.WaGlassStyle
 import kt.sanatani.wapower.ui.screens.ActiveCallOverlay
 import kt.sanatani.wapower.ui.screens.CallsScreen
 import kt.sanatani.wapower.ui.screens.ChatDetailScreen
@@ -530,24 +537,33 @@ class MainActivity : ComponentActivity() {
 
                             else -> {
                                 val tabStateHolder = rememberSaveableStateHolder()
+                                val layoutDir = LocalLayoutDirection.current
 
-                                Scaffold(
-                                    containerColor = WaColors.Background,
-                                    contentWindowInsets = WindowInsets.safeDrawing,
-                                    bottomBar = {
-                                        WaBottomBar(
-                                            currentTab = currentTab,
-                                            onSelectTab = { currentTab = it },
-                                        )
-                                    },
-                                ) { innerPadding ->
-                                    Box(
-                                        modifier = Modifier
-                                            .fillMaxSize()
-                                            .padding(innerPadding)
-                                            .imePadding(),
-                                    ) {
-                                        tabStateHolder.SaveableStateProvider(currentTab) {
+                                WaAmbientBackdrop {
+                                    Scaffold(
+                                        containerColor = Color.Transparent,
+                                        contentWindowInsets = WindowInsets.safeDrawing,
+                                        bottomBar = {
+                                            WaBottomBar(
+                                                currentTab = currentTab,
+                                                onSelectTab = { currentTab = it },
+                                            )
+                                        },
+                                    ) { innerPadding ->
+                                        CompositionLocalProvider(
+                                            LocalBottomOverlayPadding provides innerPadding.calculateBottomPadding()
+                                        ) {
+                                            Box(
+                                                modifier = Modifier
+                                                    .fillMaxSize()
+                                                    .padding(
+                                                        top = innerPadding.calculateTopPadding(),
+                                                        start = innerPadding.calculateStartPadding(layoutDir),
+                                                        end = innerPadding.calculateEndPadding(layoutDir),
+                                                    )
+                                                    .imePadding(),
+                                            ) {
+                                                tabStateHolder.SaveableStateProvider(currentTab) {
                                             when (currentTab) {
                                                 MainTab.CHATS -> {
                                                     val statusMessages by repo.statusMessages.collectAsStateWithLifecycle(initialValue = emptyList())
@@ -752,7 +768,9 @@ class MainActivity : ComponentActivity() {
                                         }
                                     }
                                 }
+                                }
                             }
+                        }
                         }
                     }
 
@@ -766,11 +784,12 @@ class MainActivity : ComponentActivity() {
                             .padding(horizontal = WaDimens.ScreenHorizontal, vertical = 8.dp),
                     ) {
                         selectedActiveCall?.let { call ->
-                            Card(
+                            WaGlassCard(
                                 modifier = Modifier
                                     .fillMaxWidth()
                                     .clickable { callMinimized = false },
-                                colors = CardDefaults.cardColors(containerColor = WaColors.Primary),
+                                style = WaGlassStyle.GOLD,
+                                accentGlow = true,
                                 shape = RoundedCornerShape(WaShapes.ButtonRadius),
                             ) {
                                 Row(
@@ -788,20 +807,20 @@ class MainActivity : ComponentActivity() {
                                         Icon(
                                             imageVector = if (call.isVideo) Icons.Rounded.Videocam else Icons.Rounded.Call,
                                             contentDescription = null,
-                                            tint = WaColors.ButtonText,
+                                            tint = WaColors.Primary,
                                             modifier = Modifier.size(18.dp),
                                         )
                                         Text(
                                             text = "Tap to return to call • ${call.peerDisplay.ifBlank { call.peer }}",
                                             style = MaterialTheme.typography.labelLarge,
-                                            color = WaColors.ButtonText,
+                                            color = WaColors.PrimaryLight,
                                             maxLines = 1,
                                         )
                                     }
                                     Icon(
                                         imageVector = Icons.Rounded.OpenInFull,
                                         contentDescription = "Expand call",
-                                        tint = WaColors.ButtonText,
+                                        tint = WaColors.Primary,
                                         modifier = Modifier.size(16.dp),
                                     )
                                 }

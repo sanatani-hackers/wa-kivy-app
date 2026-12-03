@@ -2,6 +2,7 @@ package kt.sanatani.wapower.ui.screens
 
 import android.Manifest
 import android.content.pm.PackageManager
+import android.os.Build
 import android.view.Surface
 import android.view.SurfaceHolder
 import android.view.SurfaceView
@@ -61,22 +62,31 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.draw.blur
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.core.content.ContextCompat
+import coil.compose.AsyncImage
+import java.io.File
 import kotlinx.coroutines.delay
 import kt.sanatani.wapower.calls.ActiveCallInfo
 import kt.sanatani.wapower.calls.CallAudioMixMode
 import kt.sanatani.wapower.calls.CallDeckState
+import kt.sanatani.wapower.ui.components.WaAmbientBackdrop
 import kt.sanatani.wapower.ui.components.WaAvatar
 import kt.sanatani.wapower.ui.components.WaFilterChip
+import kt.sanatani.wapower.ui.components.WaGlassCard
+import kt.sanatani.wapower.ui.components.WaGlassStyle
 import kt.sanatani.wapower.ui.components.WaSecondaryButton
+import kt.sanatani.wapower.ui.components.waGlass
 import kt.sanatani.wapower.ui.theme.WaColors
 import kt.sanatani.wapower.ui.theme.WaShapes
 
@@ -135,16 +145,46 @@ fun ActiveCallOverlay(
     val elapsedSec = (nowEpoch - call.startedAtSec).coerceAtLeast(0L)
     val timerLabel = "%02d:%02d".format(elapsedSec / 60L, elapsedSec % 60L)
 
-    Box(
-        modifier = Modifier
-            .fillMaxSize()
-            .background(
-                Brush.verticalGradient(
-                    listOf(Color(0xFF0E1013), WaColors.Background, Color(0xFF14110B))
-                )
+    WaAmbientBackdrop(warmAlpha = 0.14f, coolAlpha = 0.08f) {
+        if (resolvedAvatar.isNotBlank() && (isIncomingRinging || deck.remoteVideoPort <= 0)) {
+            val bgData: Any = if (resolvedAvatar.startsWith("http", ignoreCase = true)) {
+                resolvedAvatar
+            } else {
+                File(resolvedAvatar)
+            }
+            val blurMod = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                Modifier.blur(46.dp)
+            } else {
+                Modifier
+            }
+            AsyncImage(
+                model = bgData,
+                contentDescription = null,
+                contentScale = ContentScale.Crop,
+                modifier = Modifier
+                    .fillMaxSize()
+                    .then(blurMod)
+                    .alpha(0.24f),
             )
-            .windowInsetsPadding(WindowInsets.safeDrawing),
-    ) {
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(
+                        Brush.verticalGradient(
+                            listOf(
+                                Color(0x8A07080B),
+                                Color(0xBA040507),
+                                Color(0xE8000000),
+                            )
+                        )
+                    ),
+            )
+        }
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .windowInsetsPadding(WindowInsets.safeDrawing),
+        ) {
         if (!isIncomingRinging && (deck.remoteVideoPort > 0 || call.isVideo || call.videoActive)) {
             AndroidView(
                 factory = { ctx ->
@@ -215,7 +255,15 @@ fun ActiveCallOverlay(
                 Spacer(Modifier.size(48.dp))
             }
 
-            Column(horizontalAlignment = Alignment.CenterHorizontally) {
+            Column(
+                horizontalAlignment = Alignment.CenterHorizontally,
+                modifier = Modifier
+                    .waGlass(
+                        shape = RoundedCornerShape(WaShapes.PillRadius),
+                        style = WaGlassStyle.CHROME,
+                    )
+                    .padding(horizontal = 14.dp, vertical = 6.dp),
+            ) {
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                     Icon(Icons.Rounded.Lock, contentDescription = null, tint = WaColors.Primary, modifier = Modifier.size(12.dp))
                     Text("End-to-end encrypted", style = MaterialTheme.typography.labelSmall, color = WaColors.TextSecondary)
@@ -271,9 +319,12 @@ fun ActiveCallOverlay(
                     color = if (call.phase == "active") WaColors.Primary else WaColors.TextSecondary,
                 )
                 if (call.videoMediaActive) {
-                    Surface(
-                        color = WaColors.SurfaceElevated,
-                        shape = RoundedCornerShape(WaShapes.PillRadius),
+                    Box(
+                        modifier = Modifier.waGlass(
+                            shape = RoundedCornerShape(WaShapes.PillRadius),
+                            style = WaGlassStyle.GOLD,
+                            accentGlow = true,
+                        ),
                     ) {
                         Row(
                             modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
@@ -340,16 +391,19 @@ fun ActiveCallOverlay(
             Column(
                 modifier = Modifier
                     .align(Alignment.BottomCenter)
-                    .fillMaxWidth(),
+                    .fillMaxWidth()
+                    .padding(horizontal = 12.dp, vertical = 12.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp),
             ) {
                 AnimatedVisibility(visible = showMixerDrawer) {
-                    Surface(
-                        color = WaColors.SurfaceElevated,
-                        shape = RoundedCornerShape(topStart = 20.dp, topEnd = 20.dp),
+                    WaGlassCard(
+                        style = WaGlassStyle.ELEVATED,
+                        accentGlow = true,
+                        shape = RoundedCornerShape(24.dp),
                         modifier = Modifier.fillMaxWidth(),
                     ) {
                         Column(
-                            modifier = Modifier.padding(horizontal = 20.dp, vertical = 14.dp),
+                            modifier = Modifier.padding(horizontal = 18.dp, vertical = 14.dp),
                             verticalArrangement = Arrangement.spacedBy(10.dp),
                         ) {
                             Row(
@@ -418,15 +472,16 @@ fun ActiveCallOverlay(
                     }
                 }
 
-                Surface(
-                    color = WaColors.Surface,
-                    shape = RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp),
+                WaGlassCard(
+                    style = WaGlassStyle.CHROME,
+                    accentGlow = true,
+                    shape = RoundedCornerShape(28.dp),
                     modifier = Modifier.fillMaxWidth(),
                 ) {
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(horizontal = 12.dp, vertical = 18.dp),
+                            .padding(horizontal = 12.dp, vertical = 16.dp),
                         horizontalArrangement = Arrangement.SpaceEvenly,
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
@@ -505,6 +560,7 @@ fun ActiveCallOverlay(
                     }
                 }
             }
+        }
         }
     }
 }
