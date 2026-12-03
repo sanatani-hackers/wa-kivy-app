@@ -10,6 +10,7 @@ import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.core.content.ContextCompat
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.fadeIn
@@ -142,6 +143,8 @@ import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import coil.compose.AsyncImage
+import coil.request.ImageRequest
+import coil.size.Precision
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kt.sanatani.wapower.core.ChatSearchHelper
@@ -1385,7 +1388,10 @@ fun ChatDetailScreen(
                                                 replyTo = null
                                                 showEmojiBar = false
                                                 onTypingChanged(false)
-                                                scope.launch { onSendText(text, qid) }
+                                                scope.launch {
+                                                    onSendText(text, qid)
+                                                    listState.scrollToItem(0)
+                                                }
                                             }
                                         }
                                     },
@@ -1531,6 +1537,7 @@ fun ChatDetailScreen(
                 itemsIndexed(
                     items = reversedMessages,
                     key = { _, it -> it.id },
+                    contentType = { _, it -> it.msgType },
                 ) { index, msg ->
                     val prevVisual = reversedMessages.getOrNull(index + 1)
                     val sameSenderAsAbove = prevVisual != null &&
@@ -2051,7 +2058,10 @@ private fun MessageBubbleRow(
     var triggeredSwipeHaptic by remember { mutableStateOf(false) }
     val smoothOffset by animateFloatAsState(
         targetValue = dragOffset,
-        animationSpec = spring(stiffness = 600f),
+        animationSpec = spring(
+            dampingRatio = Spring.DampingRatioNoBouncy,
+            stiffness = Spring.StiffnessMediumLow,
+        ),
         label = "swipeReplyOffset",
     )
     val reactions = remember(msg.reactionsJson) { parseReactions(msg.reactionsJson) }
@@ -2547,11 +2557,20 @@ private fun MediaAttachmentBlock(
     onCycleVoiceSpeed: () -> Unit,
     onCopyContactPhone: (String) -> Unit,
 ) {
-    val hasLocalFile = msg.mediaPath.isNotBlank() && File(msg.mediaPath).exists()
+    val ctx = LocalContext.current
+    val hasLocalFile = remember(msg.mediaPath) { msg.mediaPath.isNotBlank() && File(msg.mediaPath).exists() }
     when {
         (msg.msgType == "image" || msg.msgType == "sticker") && hasLocalFile -> {
+            val imageReq = remember(msg.mediaPath) {
+                ImageRequest.Builder(ctx)
+                    .data(File(msg.mediaPath))
+                    .size(720, 720)
+                    .precision(Precision.INEXACT)
+                    .crossfade(false)
+                    .build()
+            }
             AsyncImage(
-                model = File(msg.mediaPath),
+                model = imageReq,
                 contentDescription = msg.msgType,
                 contentScale = ContentScale.Crop,
                 modifier = Modifier

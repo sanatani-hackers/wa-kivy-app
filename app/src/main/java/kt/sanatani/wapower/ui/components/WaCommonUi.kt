@@ -82,6 +82,8 @@ import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
@@ -90,6 +92,8 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import coil.compose.AsyncImage
+import coil.request.ImageRequest
+import coil.size.Precision
 import kt.sanatani.wapower.ui.theme.WaColors
 import kt.sanatani.wapower.ui.theme.WaDimens
 import kt.sanatani.wapower.ui.theme.WaShapes
@@ -592,18 +596,13 @@ fun WaBottomBar(
     onSelectTab: (MainTab) -> Unit,
 ) {
     Column(modifier = Modifier.fillMaxWidth()) {
-        HorizontalDivider(color = WaColors.Divider, thickness = 1.dp)
+        HorizontalDivider(color = WaColors.Divider, thickness = 0.5.dp)
         NavigationBar(
             containerColor = WaColors.NavbarBackground,
             tonalElevation = 0.dp,
         ) {
             MainTab.entries.forEach { tab ->
                 val selected = tab == currentTab
-                val iconScale by animateFloatAsState(
-                    targetValue = if (selected) 1.08f else 1.0f,
-                    animationSpec = spring(stiffness = Spring.StiffnessMediumLow),
-                    label = "tabIconScale",
-                )
                 NavigationBarItem(
                     selected = selected,
                     alwaysShowLabel = true,
@@ -612,16 +611,14 @@ fun WaBottomBar(
                         Icon(
                             imageVector = tab.icon,
                             contentDescription = tab.label,
-                            modifier = Modifier
-                                .size(20.dp)
-                                .scale(iconScale),
+                            modifier = Modifier.size(if (selected) 22.dp else 20.dp),
                         )
                     },
                     label = {
                         Text(
                             text = tab.label,
                             fontSize = 11.sp,
-                            fontWeight = if (selected) FontWeight.Medium else FontWeight.Normal,
+                            fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
                             maxLines = 1,
                             softWrap = false,
                         )
@@ -639,6 +636,28 @@ fun WaBottomBar(
     }
 }
 
+private fun extractAvatarInitials(name: String): String {
+    var first: Char? = null
+    var second: Char? = null
+    var inWord = false
+    for (ch in name) {
+        if (ch.isWhitespace()) {
+            inWord = false
+        } else if (!inWord) {
+            inWord = true
+            if (first == null) first = ch.uppercaseChar()
+            else if (second == null) {
+                second = ch.uppercaseChar()
+                break
+            }
+        }
+    }
+    return buildString(2) {
+        first?.let(::append)
+        second?.let(::append)
+    }.ifBlank { "?" }
+}
+
 @Composable
 fun WaAvatar(
     name: String,
@@ -646,13 +665,9 @@ fun WaAvatar(
     isOnline: Boolean = false,
     size: Dp = WaDimens.ListAvatarSize,
 ) {
-    val initials = name
-        .trim()
-        .split(Regex("\\s+"))
-        .filter { it.isNotBlank() }
-        .take(2)
-        .joinToString("") { it.first().uppercaseChar().toString() }
-        .ifBlank { "?" }
+    val initials = remember(name) { extractAvatarInitials(name) }
+    val context = LocalContext.current
+    val sizePx = with(LocalDensity.current) { size.roundToPx().coerceAtLeast(32) }
 
     Box(modifier = Modifier.size(size)) {
         Surface(
@@ -661,13 +676,21 @@ fun WaAvatar(
             color = WaColors.InputBackground,
         ) {
             if (avatarPath.isNotBlank()) {
-                val model: Any = if (avatarPath.startsWith("http", ignoreCase = true)) {
-                    avatarPath
-                } else {
-                    File(avatarPath)
+                val request = remember(avatarPath, sizePx) {
+                    val data: Any = if (avatarPath.startsWith("http", ignoreCase = true)) {
+                        avatarPath
+                    } else {
+                        File(avatarPath)
+                    }
+                    ImageRequest.Builder(context)
+                        .data(data)
+                        .size(sizePx, sizePx)
+                        .precision(Precision.INEXACT)
+                        .crossfade(false)
+                        .build()
                 }
                 AsyncImage(
-                    model = model,
+                    model = request,
                     contentDescription = name,
                     contentScale = ContentScale.Crop,
                     modifier = Modifier
@@ -748,38 +771,43 @@ fun WaAnimatedSection(
     }
 }
 
+private val FMT_HH_MM = ThreadLocal.withInitial { SimpleDateFormat("HH:mm", Locale.US) }
+private val FMT_EEE = ThreadLocal.withInitial { SimpleDateFormat("EEE", Locale.US) }
+private val FMT_DD_MM = ThreadLocal.withInitial { SimpleDateFormat("dd/MM", Locale.US) }
+private val FMT_FULL = ThreadLocal.withInitial { SimpleDateFormat("dd MMM yyyy, HH:mm:ss", Locale.US) }
+private val FMT_DATE_DIV = ThreadLocal.withInitial { SimpleDateFormat("dd MMM yyyy", Locale.US) }
+private val THREAD_CALENDAR = ThreadLocal.withInitial { Calendar.getInstance() }
+
 fun formatShortTime(epochSec: Long): String {
     if (epochSec <= 0L) return ""
     val millis = epochSec * 1000L
-    val now = System.currentTimeMillis()
-    val diffDays = (now - millis) / 86_400_000L
+    val diffDays = (System.currentTimeMillis() - millis) / 86_400_000L
     val fmt = when {
-        diffDays < 1L -> SimpleDateFormat("HH:mm", Locale.US)
-        diffDays < 7L -> SimpleDateFormat("EEE", Locale.US)
-        else -> SimpleDateFormat("dd/MM", Locale.US)
-    }
+        diffDays < 1L -> FMT_HH_MM.get()
+        diffDays < 7L -> FMT_EEE.get()
+        else -> FMT_DD_MM.get()
+    } ?: return ""
     return fmt.format(Date(millis))
 }
 
 fun formatMessageTime(epochSec: Long): String {
     if (epochSec <= 0L) return ""
-    return SimpleDateFormat("HH:mm", Locale.US).format(Date(epochSec * 1000L))
+    return FMT_HH_MM.get()?.format(Date(epochSec * 1000L)).orEmpty()
 }
 
 fun formatFullDateTime(epochSec: Long): String {
     if (epochSec <= 0L) return "—"
-    return SimpleDateFormat("dd MMM yyyy, HH:mm:ss", Locale.US).format(Date(epochSec * 1000L))
+    return FMT_FULL.get()?.format(Date(epochSec * 1000L)).orEmpty()
 }
 
 fun dayBucketKey(epochSec: Long): Long {
     if (epochSec <= 0L) return 0L
-    val cal = Calendar.getInstance().apply {
-        timeInMillis = epochSec * 1000L
-        set(Calendar.HOUR_OF_DAY, 0)
-        set(Calendar.MINUTE, 0)
-        set(Calendar.SECOND, 0)
-        set(Calendar.MILLISECOND, 0)
-    }
+    val cal = THREAD_CALENDAR.get() ?: Calendar.getInstance()
+    cal.timeInMillis = epochSec * 1000L
+    cal.set(Calendar.HOUR_OF_DAY, 0)
+    cal.set(Calendar.MINUTE, 0)
+    cal.set(Calendar.SECOND, 0)
+    cal.set(Calendar.MILLISECOND, 0)
     return cal.timeInMillis
 }
 
@@ -791,6 +819,6 @@ fun formatDateDividerLabel(epochSec: Long): String {
     return when {
         msgDay == today -> "Today"
         msgDay == yesterday -> "Yesterday"
-        else -> SimpleDateFormat("dd MMM yyyy", Locale.US).format(Date(epochSec * 1000L))
+        else -> FMT_DATE_DIV.get()?.format(Date(epochSec * 1000L)).orEmpty()
     }
 }

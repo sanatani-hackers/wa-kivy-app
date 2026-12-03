@@ -695,6 +695,7 @@ fun ChatsScreen(
                         }
                     }
                 } else {
+                    val listNowSec = remember(filteredChats.size) { System.currentTimeMillis() / 1000L }
                     LazyColumn(
                         modifier = Modifier.fillMaxSize(),
                         contentPadding = PaddingValues(bottom = 96.dp),
@@ -748,6 +749,7 @@ fun ChatsScreen(
                         items(
                             items = filteredChats,
                             key = { it.chat.jid },
+                            contentType = { "chat_row" },
                         ) { row ->
                             if (row.resolvedAvatar.isBlank()) {
                                 LaunchedEffect(row.chat.jid) {
@@ -758,6 +760,7 @@ fun ChatsScreen(
                             ChatListItemRow(
                                 row = row,
                                 draftText = drafts[normalizeJid(row.chat.jid)].orEmpty(),
+                                nowSec = listNowSec,
                                 isSelected = isSelected,
                                 onClick = {
                                     if (selectedChatJids.isNotEmpty()) {
@@ -1540,11 +1543,13 @@ fun ChatsScreen(
 private fun ChatListItemRow(
     row: ChatListRow,
     draftText: String = "",
+    nowSec: Long = System.currentTimeMillis() / 1000L,
     isSelected: Boolean = false,
     onClick: () -> Unit,
     onLongClick: () -> Unit,
 ) {
-    val isMuted = row.chat.mutedUntil > (System.currentTimeMillis() / 1000L)
+    val isMuted = row.chat.mutedUntil > nowSec
+    val shortTime = remember(row.chat.lastTs) { formatShortTime(row.chat.lastTs) }
     Row(
         modifier = Modifier
             .fillMaxWidth()
@@ -1599,7 +1604,7 @@ private fun ChatListItemRow(
                     modifier = Modifier.weight(1f).padding(end = 8.dp),
                 )
                 Text(
-                    text = formatShortTime(row.chat.lastTs),
+                    text = shortTime,
                     style = MaterialTheme.typography.labelMedium,
                     color = if (row.chat.unreadCount > 0) WaColors.Primary else WaColors.TextMuted,
                 )
@@ -1610,10 +1615,12 @@ private fun ChatListItemRow(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.SpaceBetween,
             ) {
-                val previewAnnotated = when {
-                    row.isTyping -> WaMarkdown.format("_Typing..._")
-                    draftText.isNotBlank() -> WaMarkdown.format("*Draft:* $draftText")
-                    else -> WaMarkdown.format(row.chat.lastPreview.ifBlank { row.displayName })
+                val previewAnnotated = remember(row.isTyping, draftText, row.chat.lastPreview, row.displayName) {
+                    when {
+                        row.isTyping -> WaMarkdown.format("_Typing..._")
+                        draftText.isNotBlank() -> WaMarkdown.format("*Draft:* $draftText")
+                        else -> WaMarkdown.format(row.chat.lastPreview.ifBlank { row.displayName })
+                    }
                 }
                 Text(
                     text = previewAnnotated,

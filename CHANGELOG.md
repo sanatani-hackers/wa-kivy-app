@@ -2,6 +2,13 @@
 
 All notable changes to **WA power** (`kt.sanatani.wapower`) are documented here following [VERSIONING.md](../VERSIONING.md).
 
+## [0.10.0] - 2026-12-03 (versionCode 11)
+### Changed
+- **120fps Smoothness & Native WhatsApp Feel Overhaul:**
+  - **R8-Optimized Non-Debuggable Release Build (`app/build.gradle.kts`, `proguard-rules.pro`):** Built signed `release` APK (`isMinifyEnabled = true`, `debuggable = false`) eliminating Compose debug live-literals and ART debug interpreter overhead, while keeping the same debug signing certificate for seamless update installs.
+  - **Shared Hardware Coil Image Pipeline (`WaApp.kt`, `WaCommonUi.kt`):** Added `ImageLoaderFactory` (`25%` memory cache + `64 MB` disk cache + hardware bitmaps + instant zero-fade avatar rendering) and exact pixel-sized `ImageRequest` downsampling inside `WaAvatar`.
+  - **Zero-Alloc UI & Recomposition Isolation (`MainActivity.kt`, `WaCommonUi.kt`, `ChatsScreen.kt`, `ChatDetailScreen.kt`):** Moved tab/screen-specific `Flow` collections out of the `MainActivity` root into their own routes, cached `SimpleDateFormat` & `Calendar` in `ThreadLocal`, eliminated per-row `Regex`/`File.exists()` allocations during `LazyColumn` scroll, added `contentType` recycling to chat/message lists, replaced floaty bottom-tab fade/slide with instant WhatsApp tab switching, and tuned `175ms` horizontal push/pop chat navigation + no-bounce swipe-to-reply springs.
+
 ## [0.9.0] - 2026-12-02 (versionCode 10)
 ### Added
 - **In-App File Manager (`WaFileManager` + `InAppFileManagerDialog`):**

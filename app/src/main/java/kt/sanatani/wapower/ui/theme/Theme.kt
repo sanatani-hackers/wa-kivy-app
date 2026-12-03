@@ -48,7 +48,7 @@ object WaColors {
     val NavbarUnselected = Color(0xFF7B808A)
 
     val Border = Color(0xFF23262C)
-    val Divider = Color(0xFF1A1C20)
+    val Divider = Color(0xFF17191D)
 
     val TextPrimary = Color(0xFFF4F1EA)
     val TextSecondary = Color(0xFFA0A5AF)

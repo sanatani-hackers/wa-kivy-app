@@ -13,7 +13,6 @@ import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
@@ -23,7 +22,6 @@ import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.animation.togetherWith
-import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -62,13 +60,10 @@ import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.graphicsLayer
-import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import kotlinx.coroutines.launch
-import kt.sanatani.wapower.calls.ActiveCallInfo
 import kt.sanatani.wapower.core.ConnectionPhase
 import kt.sanatani.wapower.core.SavedFileCategory
 import kt.sanatani.wapower.core.WaClientManager
@@ -79,8 +74,6 @@ import kt.sanatani.wapower.db.normalizeJid
 import kt.sanatani.wapower.service.WaForegroundService
 import kt.sanatani.wapower.ui.components.MainTab
 import kt.sanatani.wapower.ui.components.WaBottomBar
-import kt.sanatani.wapower.ui.components.WaPrimaryButton
-import kt.sanatani.wapower.ui.components.WaSecondaryButton
 import kt.sanatani.wapower.ui.screens.ActiveCallOverlay
 import kt.sanatani.wapower.ui.screens.CallsScreen
 import kt.sanatani.wapower.ui.screens.ChatDetailScreen
@@ -127,19 +120,8 @@ class MainActivity : ComponentActivity() {
                 val callController = WaClientManager.callController
                 val activeChats by repo.activeChats.collectAsStateWithLifecycle(initialValue = emptyList())
                 val archivedChats by repo.archivedChats.collectAsStateWithLifecycle(initialValue = emptyList())
-                val statusMessages by repo.statusMessages.collectAsStateWithLifecycle(initialValue = emptyList())
                 val contacts by repo.contacts.collectAsStateWithLifecycle(initialValue = emptyList())
                 val callDeck by callController.deckState.collectAsStateWithLifecycle()
-                val callHistory by callController.callHistory.collectAsStateWithLifecycle(initialValue = emptyList())
-                val powerState by WaClientManager.powerState.collectAsStateWithLifecycle()
-                val blockedContacts by repo.blockedContacts.collectAsStateWithLifecycle(initialValue = emptyList())
-                val newsletters by repo.newsletters.collectAsStateWithLifecycle(initialValue = emptyList())
-                val communities by repo.communities.collectAsStateWithLifecycle(initialValue = emptyList())
-                val officialPrivacy by repo.officialPrivacy.collectAsStateWithLifecycle()
-                val antiDeleteCount by repo.antiDeleteHandler.interceptedCount.collectAsStateWithLifecycle()
-                val antiViewOnceCount by repo.antiViewOnceHandler.savedCount.collectAsStateWithLifecycle()
-                val reminders by repo.reminderFeature.reminders.collectAsStateWithLifecycle()
-                val allStarredMessages by repo.starredMessages.collectAsStateWithLifecycle(initialValue = emptyList())
 
                 val normSelfJid = remember(state.selfJid) { normalizeJid(state.selfJid.orEmpty()) }
                 val selfContact = remember(contacts, normSelfJid) {
@@ -242,18 +224,20 @@ class MainActivity : ComponentActivity() {
                     AnimatedContent(
                         targetState = rootKey,
                         transitionSpec = {
-                            val dur = 220
+                            val dur = 175
+                            val isDetailTarget = targetState.startsWith("chat:") || targetState.startsWith("info:") || targetState == "profile_settings"
+                            val isDetailInitial = initialState.startsWith("chat:") || initialState.startsWith("info:") || initialState == "profile_settings"
                             when {
-                                targetState.startsWith("chat:") || targetState.startsWith("info:") || targetState == "profile_settings" -> {
-                                    (slideInHorizontally(tween(dur, easing = FastOutSlowInEasing)) { it / 4 } + fadeIn(tween(dur)))
-                                        .togetherWith(fadeOut(tween(140)))
+                                isDetailTarget -> {
+                                    slideInHorizontally(tween(dur, easing = FastOutSlowInEasing)) { it }
+                                        .togetherWith(slideOutHorizontally(tween(dur, easing = FastOutSlowInEasing)) { -it / 5 } + fadeOut(tween(dur)))
                                 }
-                                initialState.startsWith("chat:") || initialState.startsWith("info:") || initialState == "profile_settings" -> {
-                                    fadeIn(tween(180))
-                                        .togetherWith(slideOutHorizontally(tween(dur, easing = FastOutSlowInEasing)) { it / 4 } + fadeOut(tween(160)))
+                                isDetailInitial -> {
+                                    (slideInHorizontally(tween(dur, easing = FastOutSlowInEasing)) { -it / 5 } + fadeIn(tween(dur)))
+                                        .togetherWith(slideOutHorizontally(tween(dur, easing = FastOutSlowInEasing)) { it })
                                 }
                                 else -> {
-                                    fadeIn(tween(200)).togetherWith(fadeOut(tween(150)))
+                                    fadeIn(tween(130)).togetherWith(fadeOut(tween(110)))
                                 }
                             }
                         },
@@ -261,6 +245,9 @@ class MainActivity : ComponentActivity() {
                     ) { targetKey ->
                         when {
                             targetKey == "profile_settings" -> {
+                                val officialPrivacy by repo.officialPrivacy.collectAsStateWithLifecycle()
+                                val blockedContacts by repo.blockedContacts.collectAsStateWithLifecycle(initialValue = emptyList())
+                                val allStarredMessages by repo.starredMessages.collectAsStateWithLifecycle(initialValue = emptyList())
                                 ProfileAndSettingsScreen(
                                     state = state,
                                     selfContact = selfContact,
@@ -342,6 +329,7 @@ class MainActivity : ComponentActivity() {
                                 val messages by repo.observeMessages(jid).collectAsStateWithLifecycle(initialValue = emptyList())
                                 val starredMsgs by repo.observeChatStarredMessages(jid).collectAsStateWithLifecycle(initialValue = emptyList())
                                 val profileHist by repo.observeProfileHistory(jid).collectAsStateWithLifecycle(initialValue = emptyList())
+                                val blockedContacts by repo.blockedContacts.collectAsStateWithLifecycle(initialValue = emptyList())
                                 val blockedSet = remember(blockedContacts) { blockedContacts.map { it.jid }.toSet() }
 
                                 ContactAndGroupInfoScreen(
@@ -427,6 +415,7 @@ class MainActivity : ComponentActivity() {
                                 val chatRow by repo.observeChat(jid).collectAsStateWithLifecycle(initialValue = null)
                                 val messages by repo.observeMessages(jid).collectAsStateWithLifecycle(initialValue = emptyList())
                                 val scheduledMsgs by repo.observeScheduledMessages(jid).collectAsStateWithLifecycle(initialValue = emptyList())
+                                val powerState by WaClientManager.powerState.collectAsStateWithLifecycle()
                                 val combinedChats = remember(activeChats, archivedChats) { activeChats + archivedChats }
 
                                 ChatDetailScreen(
@@ -537,12 +526,6 @@ class MainActivity : ComponentActivity() {
 
                             else -> {
                                 val tabStateHolder = rememberSaveableStateHolder()
-                                val tabProgress = remember { Animatable(1f) }
-                                val shiftPx = with(LocalDensity.current) { 8.dp.toPx() }
-                                LaunchedEffect(currentTab) {
-                                    tabProgress.snapTo(0f)
-                                    tabProgress.animateTo(1f, tween(140, easing = FastOutSlowInEasing))
-                                }
 
                                 Scaffold(
                                     containerColor = WaColors.Background,
@@ -558,19 +541,17 @@ class MainActivity : ComponentActivity() {
                                         modifier = Modifier
                                             .fillMaxSize()
                                             .padding(innerPadding)
-                                            .imePadding()
-                                            .graphicsLayer {
-                                                val p = tabProgress.value
-                                                alpha = 0.72f + (0.28f * p)
-                                                translationY = (1f - p) * shiftPx
-                                            },
+                                            .imePadding(),
                                     ) {
                                         tabStateHolder.SaveableStateProvider(currentTab) {
                                             when (currentTab) {
-                                                MainTab.CHATS -> ChatsScreen(
-                                                    activeChats = activeChats,
-                                                    archivedChats = archivedChats,
-                                                    statusMessages = statusMessages,
+                                                MainTab.CHATS -> {
+                                                    val statusMessages by repo.statusMessages.collectAsStateWithLifecycle(initialValue = emptyList())
+                                                    val powerState by WaClientManager.powerState.collectAsStateWithLifecycle()
+                                                    ChatsScreen(
+                                                        activeChats = activeChats,
+                                                        archivedChats = archivedChats,
+                                                        statusMessages = statusMessages,
                                                     contacts = contacts,
                                                     syncState = state.syncState,
                                                     appDndEnabled = state.appDndEnabled,
@@ -638,12 +619,17 @@ class MainActivity : ComponentActivity() {
                                                     onDeleteChat = { jid ->
                                                         scope.launch { repo.deleteChatLocal(jid) }
                                                     },
-                                                    onRequestAvatar = { jid ->
-                                                        repo.fetchProfileAvatarIfNeeded(jid)
-                                                    },
-                                                )
+                                                        onRequestAvatar = { jid ->
+                                                            repo.fetchProfileAvatarIfNeeded(jid)
+                                                        },
+                                                    )
+                                                }
 
-                                                MainTab.UPDATES -> UpdatesScreen(
+                                                MainTab.UPDATES -> {
+                                                    val statusMessages by repo.statusMessages.collectAsStateWithLifecycle(initialValue = emptyList())
+                                                    val newsletters by repo.newsletters.collectAsStateWithLifecycle(initialValue = emptyList())
+                                                    val communities by repo.communities.collectAsStateWithLifecycle(initialValue = emptyList())
+                                                    UpdatesScreen(
                                                     selfJid = normSelfJid,
                                                     selfName = selfDisplayName,
                                                     selfAvatar = selfAvatarPath,
@@ -671,6 +657,7 @@ class MainActivity : ComponentActivity() {
                                                         activeChatJid = gid
                                                     },
                                                 )
+                                                }
 
                                                 MainTab.CONTACTS -> ContactsScreen(
                                                     contacts = contacts,
@@ -686,7 +673,9 @@ class MainActivity : ComponentActivity() {
                                                     },
                                                 )
 
-                                                MainTab.CALLS -> CallsScreen(
+                                                MainTab.CALLS -> {
+                                                    val callHistory by callController.callHistory.collectAsStateWithLifecycle(initialValue = emptyList())
+                                                    CallsScreen(
                                                     deck = callDeck,
                                                     callHistory = callHistory,
                                                     contacts = contacts,
@@ -726,8 +715,14 @@ class MainActivity : ComponentActivity() {
                                                     onToggleSpeaker = { callController.toggleSpeakerphone() },
                                                     onFlipCamera = { cid -> callController.flipCamera(cid) },
                                                 )
+                                                }
 
-                                                MainTab.TOOLS -> ToolsScreen(
+                                                MainTab.TOOLS -> {
+                                                    val powerState by WaClientManager.powerState.collectAsStateWithLifecycle()
+                                                    val antiDeleteCount by repo.antiDeleteHandler.interceptedCount.collectAsStateWithLifecycle()
+                                                    val antiViewOnceCount by repo.antiViewOnceHandler.savedCount.collectAsStateWithLifecycle()
+                                                    val reminders by repo.reminderFeature.reminders.collectAsStateWithLifecycle()
+                                                    ToolsScreen(
                                                     powerState = powerState,
                                                     antiDeleteCount = antiDeleteCount,
                                                     antiViewOnceCount = antiViewOnceCount,
@@ -748,6 +743,7 @@ class MainActivity : ComponentActivity() {
                                                     onExportBackup = { uri -> WaClientManager.exportSessionBackup(uri) },
                                                     onImportBackup = { uri -> WaClientManager.importSessionBackup(uri) },
                                                 )
+                                                }
                                             }
                                         }
                                     }
